@@ -1,8 +1,18 @@
-# Delta for Telegram Serverless
+<div align="center">
 
-Seven modules from DeltaUniverse/DeltaxApp, adapted for tgcloud: downloader, OTA dump,
-web screenshots, Bing wallpaper, ping, start, and help. AI and Cloudflare bindings
-are excluded. The platform handles the bot token, webhook, and execution.
+# Delta App
+
+**A Telegram bot for media downloads, Android OTA extraction, and useful links.**
+
+[![Runtime](https://img.shields.io/badge/runtime-tgcloud-111827)](https://tgcloud.ai)
+[![Tests](https://img.shields.io/badge/tests-passing-16a34a)](#verification)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
+
+</div>
+
+---
+
+Delta runs on Telegram Serverless. It downloads public posts, extracts Android OTA partitions, takes web screenshots, and fetches Bing wallpapers. The port includes seven modules from [DeltaUniverse/DeltaxApp](https://github.com/DeltaUniverse/DeltaxApp). AI and Cloudflare bindings are excluded.
 
 ## Commands
 
@@ -55,6 +65,8 @@ npx tgcloud run tasks/configure '{ greetings: false }'
 
 Configuration stays in KV across updates and deployments. The owner is unset by
 default; no user can change the prefix until configured.
+
+## Verification
 
 `tasks/verify` checks module loading, command parsing, help, gzip, cache, KV,
 the OTA table, and a real Bing request. It sends no Telegram messages. The local
