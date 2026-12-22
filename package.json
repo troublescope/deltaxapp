@@ -1,0 +1,17 @@
+{
+  "name": "deltaxapp",
+  "private": true,
+  "devDependencies": {
+    "@tgcloud/cli": "^0.3.0",
+    "prettier": "^3.8.1"
+  },
+  "scripts": {
+    "deploy": "npm run check && npm test && tgcloud push",
+    "status": "tgcloud status",
+    "run": "tgcloud run",
+    "test": "node --import ./tests/setup.mjs --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs",
+    "migrate": "tgcloud migrate --safe"
+  },
+  "type": "module"
+}

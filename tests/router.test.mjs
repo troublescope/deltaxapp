@@ -1,0 +1,174 @@
+import './setup.mjs';
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { calls, reset, kv } from './sdk.mjs';
+import { handleMessage, handleCallback, registry, parseCommand } from '../tgcloud/lib/router.js';
+import { publicUrl, readBytes } from '../tgcloud/lib/core/http.js';
+import { configure } from '../tgcloud/lib/config.js';
+const message = (text) => ({
+  message_id: 1,
+  chat: { id: 10, type: 'private' },
+  from: { id: 10, first_name: '<Alice>' },
+  text,
+});
+beforeEach(reset);
+test('seven modules, no AI commands', () => {
+  assert.equal(registry().length, 7);
+  assert.ok(
+    !registry()
+      .flatMap((m) => m.commands)
+      .some((c) => c.command === 'ai'),
+  );
+});
+test('start escapes user names and provides usable keyboard', async () => {
+  await handleMessage('message', message('/start'));
+  const sent = calls.find((c) => c.method === 'sendMessage');
+  assert.match(sent.params.text, /&lt;Alice&gt;/);
+  assert.equal(sent.params.reply_markup.inline_keyboard[0][0].callback_data, 'help:main');
+});
+test('help aliases and callback navigation', async () => {
+  await handleMessage('message', message('/h wallpaper'));
+  assert.match(calls.find((c) => c.method === 'sendMessage').params.text, /wallpaper random jp 4k/);
+  await handleCallback({
+    id: 'c1',
+    from: { id: 10 },
+    message: message(''),
+    data: 'help:mod:web:1',
+  });
+  assert.ok(calls.some((c) => c.method === 'answerCallbackQuery'));
+  assert.match(calls.find((c) => c.method === 'editMessageText').params.text, /Screenshots/);
+});
+test('prefix setting requires configured owner and survives a new invocation', async () => {
+  await handleMessage('message', message('/setprefix !'));
+  assert.equal(await kv.get('settings:prefix'), null);
+  await configure({ ownerId: 10 });
+  await handleMessage('message', message('/setprefix !'));
+  assert.equal(await kv.get('settings:prefix'), '!');
+  calls.length = 0;
+  await handleMessage('message', message('/ping'));
+  assert.ok(!calls.some((c) => c.method === 'sendMessage'));
+  await handleMessage('message', message('!help'));
+  assert.ok(calls.some((c) => c.method === 'sendMessage'));
+});
+test('ignores commands addressed to another bot', () => {
+  assert.equal(parseCommand('/help@otherbot', '/', 'deltatestbot').ignored, true);
+  assert.equal(parseCommand('@deltatestbot /ping', '/', 'deltatestbot').command, 'ping');
+});
+test('OTA commands queue background work', async () => {
+  await handleMessage('message', message('/dump https://example.com/ota.zip'));
+  assert.equal(calls.find((c) => c.method === 'enqueue').name, 'process_message');
+});
+test('inline help answers once with an article', async () => {
+  await handleMessage('inline_query', {
+    id: 'q1',
+    query: '/help',
+    text: '/help',
+    from: { id: 10 },
+  });
+  const answers = calls.filter((c) => c.method === 'answerInlineQuery');
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0].params.results[0].type, 'article');
+});
+test('simple group greeting escapes names', async () => {
+  await handleMessage('message', {
+    ...message(''),
+    new_chat_members: [{ id: 11, first_name: '<Bob>' }],
+  });
+  assert.equal(calls.find((c) => c.method === 'sendMessage').params.text, 'Welcome, &lt;Bob&gt;.');
+});
+test('rejects private and credential-bearing URLs', () => {
+  for (const url of [
+    'http://127.0.0.1/a',
+    'http://10.1.2.3/a',
+    'http://user:pass@example.com',
+    'file:///etc/passwd',
+  ])
+    assert.throws(() => publicUrl(url));
+});
+test('SDK body adapter enforces byte limit', async () => {
+  async function* body() {
+    yield new Uint8Array([1, 2]);
+    yield new Uint8Array([3]);
+  }
+  assert.deepEqual(await readBytes(body(), 3), new Uint8Array([1, 2, 3]));
+  await assert.rejects(readBytes(body(), 2), /too large/);
+});
+
+test('wallpaper arguments reach Bing and photo delivery', async () => {
+  let requested;
+  globalThis.testFetch = async (url) => {
+    requested = new URL(url);
+    return new Response(
+      JSON.stringify({
+        images: [
+          {
+            urlbase: '/th?id=OHR.Test',
+            title: 'A landscape',
+            startdate: '20261222',
+            copyright: 'Photographer',
+          },
+        ],
+      }),
+    );
+  };
+  await handleMessage('message', message('/wallpaper 2 jp 4k'));
+  assert.equal(requested.searchParams.get('mkt'), 'ja-JP');
+  assert.equal(requested.searchParams.get('idx'), '2');
+  assert.match(calls.find((c) => c.method === 'sendPhoto').params.photo, /_UHD.jpg$/);
+});
+
+test('screenshot falls back when the provider fails', async () => {
+  globalThis.testFetch = async () => new Response('{}', { status: 503 });
+  await handleMessage('message', message('/ss example.com'));
+  assert.match(
+    calls.find((c) => c.method === 'sendPhoto').params.photo,
+    /^https:\/\/image.thum.io\//,
+  );
+});
+
+function twitterResponse(count) {
+  return new Response(
+    JSON.stringify({
+      tweet: {
+        text: 'A post',
+        author: { screen_name: 'someone' },
+        media: {
+          all: Array.from({ length: count }, (_, i) => ({
+            type: 'photo',
+            url: `https://pbs.twimg.com/media/test${i}.jpg`,
+          })),
+        },
+      },
+    }),
+  );
+}
+
+test('downloader splits eleven photos into a ten-item album and a photo', async () => {
+  globalThis.testFetch = async () => twitterResponse(11);
+  await handleMessage('message', message('/dl https://x.com/someone/status/123'));
+  assert.equal(calls.find((c) => c.method === 'sendMediaGroup').params.media.length, 10);
+  assert.equal(calls.filter((c) => c.method === 'sendPhoto').length, 1);
+});
+
+test('inline downloader uses standard results for every media item', async () => {
+  globalThis.testFetch = async () => twitterResponse(2);
+  await handleMessage('inline_query', {
+    id: 'q2',
+    query: '/dl https://x.com/someone/status/123',
+    text: '/dl https://x.com/someone/status/123',
+    from: { id: 10 },
+  });
+  const results = calls.find((c) => c.method === 'answerInlineQuery').params.results;
+  assert.equal(results.length, 2);
+  assert.equal(results[0].type, 'photo');
+  assert.ok(!results[0].input_message_content?.rich_message);
+});
+
+test('disabled greetings stay quiet', async () => {
+  await configure({ greetings: false });
+  await handleMessage('message', {
+    ...message(''),
+    new_chat_members: [{ id: 11, first_name: 'Bob' }],
+  });
+  assert.ok(!calls.some((c) => c.method === 'sendMessage'));
+});

@@ -1,0 +1,113 @@
+import { URL } from '../core/url.js';
+/**
+ * Copyright (c) 2026 Deltax App
+ * Licensed under the MIT License.
+ * See LICENSE in the project root for license information.
+ */
+
+import { escapeRegex } from './misc.js';
+import { extractMessageUrls } from './telegram.js';
+import { findSupportedUrl } from './extractors/index.js';
+
+export function parseDomainAndUrl(raw) {
+  if (!raw) return null;
+  let targetUrl = raw.trim();
+  targetUrl = targetUrl.replace(/[.,;:!?)]+$/, '');
+
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    targetUrl = `https://${targetUrl}`;
+  }
+
+  try {
+    const parsed = new URL(targetUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return null;
+    const domain = parsed.hostname.replace(/^www\./i, '');
+    return { url: targetUrl, domain };
+  } catch {
+    return null;
+  }
+}
+
+export function extractTargetUrl(text, replyMsg, customPrefix, msgEntities) {
+  if (msgEntities) {
+    for (const ent of msgEntities) {
+      if (ent.type === 'text_link' && ent.url) {
+        const res = parseDomainAndUrl(ent.url);
+        if (res) return res;
+      }
+    }
+  }
+
+  let cleaned = text.replace(/^@\w+\s+/i, '').trim();
+
+  const prefixes = Array.from(new Set([customPrefix || '/', '/']));
+  for (const p of prefixes) {
+    const escP = escapeRegex(p);
+    cleaned = cleaned
+      .replace(new RegExp(`^${escP}web(?:\\s+ss)?(?:@\\w+)?(?:\\s+|$)`, 'i'), '')
+      .replace(new RegExp(`^${escP}ss(?:@\\w+)?(?:\\s+|$)`, 'i'), '')
+      .trim();
+  }
+
+  const matchInArgs =
+    cleaned.match(/https?:\/\/[^\s]+/i) ||
+    cleaned.match(/\b[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(?:\/[^\s]*)?/i);
+
+  if (matchInArgs) {
+    const res = parseDomainAndUrl(matchInArgs[0]);
+    if (res) return res;
+  }
+
+  if (replyMsg) {
+    const { text: replyText, entityUrls } = extractMessageUrls(replyMsg);
+
+    for (const u of entityUrls) {
+      const res = parseDomainAndUrl(u);
+      if (res) return res;
+    }
+
+    if (replyText) {
+      const matchInReply =
+        replyText.match(/https?:\/\/[^\s]+/i) ||
+        replyText.match(/\b[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(?:\/[^\s]*)?/i);
+
+      if (matchInReply) {
+        const res = parseDomainAndUrl(matchInReply[0]);
+        if (res) return res;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function extractDownloadTarget(text, replyMsg, _customPrefix, msgEntities) {
+  if (msgEntities) {
+    for (const ent of msgEntities) {
+      if (ent.type === 'text_link' && ent.url) {
+        const detected = findSupportedUrl(ent.url);
+        if (detected) return detected;
+      }
+    }
+  }
+
+  const detectedInText = findSupportedUrl(text);
+  if (detectedInText) return detectedInText;
+
+  if (replyMsg) {
+    const { text: replyText, entityUrls } = extractMessageUrls(replyMsg);
+
+    for (const u of entityUrls) {
+      const detected = findSupportedUrl(u);
+      if (detected) return detected;
+    }
+
+    if (replyText) {
+      const detectedInReply = findSupportedUrl(replyText);
+      if (detectedInReply) return detectedInReply;
+    }
+  }
+
+  return null;
+}

@@ -1,0 +1,65 @@
+export const calls = [];
+const values = new Map();
+export const kv = {
+  async get(key) {
+    return values.get(key) ?? null;
+  },
+  async set(key, value) {
+    values.set(key, value);
+    return true;
+  },
+  async add(key, value) {
+    if (values.has(key)) return false;
+    values.set(key, value);
+    return true;
+  },
+  async compareAndSwap(key, expected, value) {
+    if (JSON.stringify(await this.get(key)) !== JSON.stringify(expected)) return { ok: false };
+    await this.set(key, value);
+    return { ok: true };
+  },
+};
+export const cache = kv;
+export function reset() {
+  calls.length = 0;
+  values.clear();
+  delete globalThis.testFetch;
+  delete globalThis.testApi;
+}
+export const api = new Proxy(
+  {},
+  {
+    get(_, method) {
+      return async (params) => {
+        calls.push({ method, params });
+        if (globalThis.testApi) {
+          const result = await globalThis.testApi(method, params);
+          if (result !== undefined) return result;
+        }
+        if (method === 'getMe') return { id: 99, username: 'deltatestbot', first_name: 'Delta' };
+        return { message_id: 42, chat: { id: params?.chat_id } };
+      };
+    },
+  },
+);
+export const tasks = {
+  async enqueue(name, input) {
+    calls.push({ method: 'enqueue', name, input });
+  },
+};
+export const db = {
+  async get() {
+    return null;
+  },
+  async run() {},
+};
+export const sql = (parts, ...values) => ({ parts, values });
+export class InputFile {
+  constructor(bytes, name) {
+    this.bytes = bytes;
+    this.name = name;
+  }
+}
+export async function fetch(url, options) {
+  return globalThis.testFetch(url, options);
+}
