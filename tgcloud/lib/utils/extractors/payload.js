@@ -1,5 +1,8 @@
 import { gzipSync } from '../../vendor/fflate.js';
-import { fetch } from '../../core/http.js';
+import { fetch, publicUrl } from '../../core/http.js';
+import { createRangeClient, RANGE_CHUNK_BYTES } from './range.js';
+import { decompress as decompressZstd } from '../../vendor/fzstd.js';
+import { sha256 } from '../../vendor/sha256.js';
 /**
  * Copyright (c) 2026 Deltax App
  * Licensed under the MIT License.
@@ -20,8 +23,8 @@ export const PayloadOpType = {
   SOURCE_COPY: 4,
   SOURCE_BSDIFF: 5,
   REPLACE_XZ: 8,
-  ZERO: 10,
-  DISCARD: 11,
+  ZERO: 6,
+  DISCARD: 7,
   ZSTD: 17,
 };
 
@@ -53,94 +56,25 @@ function readUint64BE(buf, offset) {
   return hi * 0x100000000 + lo;
 }
 
-function findSignatureBackwards(buf, sig0, sig1, sig2, sig3) {
-  for (let i = buf.length - 4; i >= 0; i--) {
-    if (buf[i] === sig0 && buf[i + 1] === sig1 && buf[i + 2] === sig2 && buf[i + 3] === sig3) {
-      return i;
-    }
-  }
-  return -1;
-}
-
 /**
  * Fetches an inclusive byte range [start, end] from a URL.
  */
 export async function fetchRange(url, start, end, fetchImpl = fetch) {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start)
     throw new Error('Invalid byte range.');
-  const expectedLen = end - start + 1;
-  const res = await fetchImpl(url, {
-    headers: {
-      Range: `bytes=${start}-${end}`,
-      'Accept-Encoding': 'identity',
-      'User-Agent': 'curl/8.5.0',
-    },
-    maxBytes: Math.max(expectedLen, 16 * 1024 * 1024),
-  });
-  if (res.status !== 206 && res.status !== 200) {
-    await res.body?.cancel?.().catch(() => {});
-    throw new Error(`HTTP Range request failed (${res.status}) for bytes=${start}-${end}`);
+  const client = fetchImpl.rangeClient || createRangeClient(fetchImpl);
+  const output = new Uint8Array(end - start + 1);
+  for (let offset = start; offset <= end; offset += RANGE_CHUNK_BYTES) {
+    const limit = Math.min(end, offset + RANGE_CHUNK_BYTES - 1);
+    output.set((await client.request(url, offset, limit)).bytes, offset - start);
   }
-  const contentLength = Number(res.headers.get('content-length') || '0');
-  if (res.status === 200 && (contentLength === 0 || contentLength > 16 * 1024 * 1024)) {
-    await res.body?.cancel?.().catch(() => {});
-
-    throw new Error(
-      `Upstream ignored Range header (HTTP 200, content-length=${contentLength}) for bytes=${start}-${end}`,
-    );
-  }
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (res.status === 200 && buf.length > expectedLen) {
-    // Server ignored Range header on a small payload and returned full body
-    const selected = buf.subarray(start, end + 1);
-    if (selected.length !== expectedLen) throw new Error('Remote archive is truncated.');
-    return selected;
-  }
-  if (buf.length !== expectedLen) throw new Error('Remote byte range is truncated.');
-  return buf;
+  return output;
 }
 
-/**
- * Probes a URL to verify Range support and get total file size.
- */
 export async function probeRemoteZip(url, fetchImpl = fetch) {
-  const headRes = await fetchImpl(url, {
-    method: 'HEAD',
-    headers: {
-      'Accept-Encoding': 'identity',
-      'User-Agent': 'curl/8.5.0',
-    },
-  });
-  await headRes.body?.cancel?.().catch(() => {});
-  if (!headRes.ok) {
-    throw new Error(`Unable to reach URL (HTTP ${headRes.status})`);
-  }
-
-  const acceptRanges = headRes.headers.get('accept-ranges')?.toLowerCase();
-  const contentLength = Number(headRes.headers.get('content-length') || '0');
-
-  if (acceptRanges === 'bytes' && contentLength > 0) {
-    return { totalSize: contentLength };
-  }
-
-  // Fallback: probe with bytes=0-0
-  const probeRes = await fetchImpl(url, {
-    headers: {
-      Range: 'bytes=0-0',
-      'Accept-Encoding': 'identity',
-      'User-Agent': 'curl/8.5.0',
-    },
-  });
-  await probeRes.body?.cancel?.().catch(() => {});
-  if (probeRes.status !== 206) {
-    throw new Error('Remote server does not support HTTP Range requests (Accept-Ranges: bytes)');
-  }
-  const contentRange = probeRes.headers.get('content-range') || '';
-  const match = contentRange.match(/bytes\s+\d+-\d+\/(\d+)/i);
-  const totalSize = match ? Number(match[1]) : contentLength;
-  if (!totalSize || Number.isNaN(totalSize)) {
-    throw new Error('Could not determine remote ZIP Content-Length');
-  }
+  const client = fetchImpl.rangeClient || createRangeClient(fetchImpl);
+  const { totalSize } = await client.request(url, 0, 0);
+  if (!Number.isSafeInteger(totalSize) || totalSize < 22) throw new Error('Invalid ZIP size.');
   return { totalSize };
 }
 
@@ -149,31 +83,68 @@ export async function probeRemoteZip(url, fetchImpl = fetch) {
  */
 export async function findPayloadOffset(url, fetchImpl = fetch) {
   const { totalSize } = await probeRemoteZip(url, fetchImpl);
-  const tailSize = Math.min(65536, totalSize);
+  const tailSize = Math.min(22 + 65535, totalSize);
   const tailStart = totalSize - tailSize;
   const tail = await fetchRange(url, tailStart, totalSize - 1, fetchImpl);
 
-  const eocdIdx = findSignatureBackwards(tail, 0x50, 0x4b, 0x05, 0x06);
+  let eocdIdx = -1;
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (
+      readUint32LE(tail, i) === 0x06054b50 &&
+      i + 22 + readUint16LE(tail, i + 20) === tail.length
+    ) {
+      eocdIdx = i;
+      break;
+    }
+  }
   if (eocdIdx === -1) {
     throw new Error('Invalid ZIP archive: EOCD signature not found');
   }
 
+  if (readUint16LE(tail, eocdIdx + 4) || readUint16LE(tail, eocdIdx + 6))
+    throw new Error('Multi-disk ZIP archives are unsupported.');
   let cdSize = readUint32LE(tail, eocdIdx + 12);
   let cdOffset = readUint32LE(tail, eocdIdx + 16);
 
   // Check for ZIP64 EOCD Locator (PK\x06\x07)
-  const z64LocIdx = findSignatureBackwards(tail, 0x50, 0x4b, 0x06, 0x07);
-  if (z64LocIdx !== -1 && (cdSize === 0xffffffff || cdOffset === 0xffffffff)) {
-    const z64EocdOffset = readUint64LE(tail, z64LocIdx + 8);
+  if (cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    const locatorOffset = tailStart + eocdIdx - 20;
+    if (locatorOffset < 0) throw new Error('Missing ZIP64 locator.');
+    const locator =
+      eocdIdx >= 20
+        ? tail.subarray(eocdIdx - 20, eocdIdx)
+        : await fetchRange(url, locatorOffset, locatorOffset + 19, fetchImpl);
+    if (
+      readUint32LE(locator, 0) !== 0x07064b50 ||
+      readUint32LE(locator, 4) !== 0 ||
+      readUint32LE(locator, 16) !== 1
+    )
+      throw new Error('Missing ZIP64 locator.');
+    const z64EocdOffset = readUint64LE(locator, 8);
+    if (
+      !Number.isSafeInteger(z64EocdOffset) ||
+      z64EocdOffset < 0 ||
+      z64EocdOffset + 56 > locatorOffset
+    )
+      throw new Error('Invalid ZIP64 record offset.');
     const z64Eocd = await fetchRange(url, z64EocdOffset, z64EocdOffset + 55, fetchImpl);
     if (z64Eocd[0] !== 0x50 || z64Eocd[1] !== 0x4b || z64Eocd[2] !== 0x06 || z64Eocd[3] !== 0x06) {
       throw new Error('Invalid ZIP64 EOCD signature');
     }
+    if (readUint32LE(z64Eocd, 16) || readUint32LE(z64Eocd, 20))
+      throw new Error('Multi-disk ZIP64 archives are unsupported.');
     cdSize = readUint64LE(z64Eocd, 40);
     cdOffset = readUint64LE(z64Eocd, 48);
   }
 
-  if (cdSize > 4 * 1024 * 1024) {
+  if (
+    !Number.isSafeInteger(cdSize) ||
+    !Number.isSafeInteger(cdOffset) ||
+    cdSize <= 0 ||
+    cdOffset < 0 ||
+    cdOffset + cdSize > totalSize ||
+    cdSize > 4 * 1024 * 1024
+  ) {
     throw new Error(`Central Directory too large (${cdSize} bytes)`);
   }
 
@@ -194,8 +165,11 @@ export async function findPayloadOffset(url, fetchImpl = fetch) {
     const commentLen = readUint16LE(cd, pos + 32);
     const relOffset32 = readUint32LE(cd, pos + 42);
 
+    if (pos + 46 + nameLen + extraLen + commentLen > cd.length)
+      throw new Error('Truncated ZIP directory.');
     const name = decoder.decode(cd.subarray(pos + 46, pos + 46 + nameLen));
     if (name === 'payload.bin' || name.endsWith('/payload.bin')) {
+      if (readUint16LE(cd, pos + 8) & 1) throw new Error('Encrypted ZIP entries are unsupported.');
       if (compMethod !== 0) {
         throw new Error(
           `payload.bin is compressed (method ${compMethod}); only STORE (0) is supported`,
@@ -213,12 +187,21 @@ export async function findPayloadOffset(url, fetchImpl = fetch) {
             let fieldPos = epos + 4;
             if (uncompSize32 === 0xffffffff) fieldPos += 8;
             if (compSize32 === 0xffffffff) fieldPos += 8;
+            if (fieldPos + 8 > epos + 4 + esz || fieldPos + 8 > extra.length)
+              throw new Error('Invalid ZIP64 extra field.');
             offset = readUint64LE(extra, fieldPos);
             break;
           }
           epos += 4 + esz;
         }
       }
+      if (
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        offset + 30 > totalSize ||
+        offset === 0xffffffff
+      )
+        throw new Error('Invalid payload ZIP offset.');
       payloadLfhOffset = offset;
       break;
     }
@@ -238,6 +221,7 @@ export async function findPayloadOffset(url, fetchImpl = fetch) {
   const lfhExtraLen = readUint16LE(lfh, 28);
   const payloadStart = payloadLfhOffset + 30 + lfhNameLen + lfhExtraLen;
 
+  if (payloadStart + 24 > cdOffset) throw new Error('Invalid payload local header lengths.');
   return { totalZipSize: totalSize, payloadStart };
 }
 
@@ -251,9 +235,11 @@ function readVarint(buf, pos) {
     const byte = buf[i++];
     result += (byte & 0x7f) * multiplier;
     if ((byte & 0x80) === 0) {
+      if (!Number.isSafeInteger(result)) throw new Error('Unsafe protobuf integer.');
       return [result, i];
     }
     multiplier *= 128;
+    if (i - pos >= 10) throw new Error('Invalid protobuf varint.');
   }
   throw new Error('Truncated protobuf varint');
 }
@@ -264,6 +250,7 @@ function* iterProtoFields(buf) {
     const [tag, nextPos] = readVarint(buf, i);
     i = nextPos;
     const field = Math.floor(tag / 8);
+    if (!field) throw new Error('Invalid protobuf field.');
     const wireType = tag & 7;
     if (wireType === 0) {
       const [val, afterVal] = readVarint(buf, i);
@@ -272,12 +259,15 @@ function* iterProtoFields(buf) {
     } else if (wireType === 2) {
       const [len, afterLen] = readVarint(buf, i);
       i = afterLen;
+      if (len > buf.length - i) throw new Error('Truncated protobuf field.');
       yield { field, wireType, value: buf.subarray(i, i + len) };
       i += len;
     } else if (wireType === 1) {
+      if (i + 8 > buf.length) throw new Error('Truncated protobuf field.');
       yield { field, wireType, value: buf.subarray(i, i + 8) };
       i += 8;
     } else if (wireType === 5) {
+      if (i + 4 > buf.length) throw new Error('Truncated protobuf field.');
       yield { field, wireType, value: buf.subarray(i, i + 4) };
       i += 4;
     } else {
@@ -306,7 +296,8 @@ function parseInstallOp(buf) {
     if (f.field === 1 && typeof f.value === 'number') type = f.value;
     else if (f.field === 2 && typeof f.value === 'number') dataOffset = f.value;
     else if (f.field === 3 && typeof f.value === 'number') dataLength = f.value;
-    else if (f.field === 4 && f.value instanceof Uint8Array) {
+    // InstallOperation field 4 is src_extents; dst_extents is field 6.
+    else if (f.field === 6 && f.value instanceof Uint8Array) {
       dstExtents.push(parseExtent(f.value));
     }
   }
@@ -316,16 +307,22 @@ function parseInstallOp(buf) {
 function parsePartitionUpdate(buf, textDecoder) {
   let name = '';
   let size = 0;
+  let hash = '';
+  let incremental = false;
   const operations = [];
   let compressedBytes = 0;
 
   for (const f of iterProtoFields(buf)) {
     if (f.field === 1 && f.value instanceof Uint8Array) {
       name = textDecoder.decode(f.value);
+    } else if (f.field === 6) {
+      incremental = true;
     } else if (f.field === 7 && f.value instanceof Uint8Array) {
       for (const nf of iterProtoFields(f.value)) {
         if (nf.field === 1 && typeof nf.value === 'number') {
           size = nf.value;
+        } else if (nf.field === 2 && nf.value instanceof Uint8Array) {
+          hash = Array.from(nf.value, (b) => b.toString(16).padStart(2, '0')).join('');
         }
       }
     } else if (f.field === 8 && f.value instanceof Uint8Array) {
@@ -335,13 +332,20 @@ function parsePartitionUpdate(buf, textDecoder) {
     }
   }
 
-  return { name, size, operations, compressedBytes };
+  return { name, size, hash, incremental, operations, compressedBytes };
 }
 
 /**
  * Parses the CrAU v2 header and DeltaArchiveManifest from a remote payload.bin.
  */
 export async function parsePayloadManifest(url, fetchImpl = fetch) {
+  url = publicUrl(url);
+  const stats = { downloadedBytes: 0 };
+  const rangeClient = createRangeClient(fetchImpl, stats);
+  const originalFetch = fetchImpl;
+  const rangedFetch = (...args) => originalFetch(...args);
+  rangedFetch.rangeClient = rangeClient;
+  fetchImpl = rangedFetch;
   const { totalZipSize, payloadStart } = await findPayloadOffset(url, fetchImpl);
   const header = await fetchRange(url, payloadStart, payloadStart + 23, fetchImpl);
 
@@ -357,7 +361,12 @@ export async function parsePayloadManifest(url, fetchImpl = fetch) {
 
   const manifestSize = readUint64BE(header, 12);
   const metaSigSize = readUint32BE(header, 20);
-  if (manifestSize > 8 * 1024 * 1024) {
+  if (
+    !Number.isSafeInteger(manifestSize) ||
+    manifestSize <= 0 ||
+    payloadStart + 24 + manifestSize + metaSigSize > totalZipSize ||
+    manifestSize > 8 * 1024 * 1024
+  ) {
     throw new Error(`Manifest too large (${manifestSize} bytes)`);
   }
 
@@ -371,15 +380,20 @@ export async function parsePayloadManifest(url, fetchImpl = fetch) {
   const textDecoder = new TextDecoder();
   let blockSize = 4096;
   const partitions = [];
+  let minorVersion = 0;
 
   for (const f of iterProtoFields(manifestBuf)) {
     if (f.field === 3 && typeof f.value === 'number') {
       blockSize = f.value;
+    } else if (f.field === 12 && typeof f.value === 'number') {
+      minorVersion = f.value;
     } else if (f.field === 13 && f.value instanceof Uint8Array) {
       partitions.push(parsePartitionUpdate(f.value, textDecoder));
     }
   }
 
+  if (!Number.isSafeInteger(blockSize) || blockSize <= 0)
+    throw new Error('Invalid OTA block size.');
   const dataStart = payloadStart + 24 + manifestSize + metaSigSize;
 
   return {
@@ -388,6 +402,8 @@ export async function parsePayloadManifest(url, fetchImpl = fetch) {
     payloadStart,
     dataStart,
     blockSize,
+    downloadedBytes: stats.downloadedBytes,
+    incremental: minorVersion !== 0,
     partitions,
   };
 }
@@ -396,11 +412,18 @@ export async function parsePayloadManifest(url, fetchImpl = fetch) {
  * Streams a single partition's decoded raw image bytes sequentially.
  */
 export async function* streamPartition(url, dataStart, partition, blockSize, fetchImpl = fetch) {
+  if (
+    partition.incremental ||
+    partition.operations.some((op) => ![0, 1, 6, 7, 8, 17].includes(op.type))
+  )
+    throw new Error('Incremental or unsupported OTA. Only full OTA images can be extracted.');
   for (const op of partition.operations) {
     const expected = op.dstExtents.reduce(
       (total, extent) => total + extent.numBlocks * blockSize,
       0,
     );
+    if (!Number.isSafeInteger(expected) || expected <= 0 || expected > MAX_PARTITION_RAW_BYTES)
+      throw new Error('Invalid OTA operation size.');
     let chunk;
     if (op.type === PayloadOpType.ZERO || op.type === PayloadOpType.DISCARD)
       chunk = new Uint8Array(expected);
@@ -415,7 +438,8 @@ export async function* streamPartition(url, dataStart, partition, blockSize, fet
       if (op.type === PayloadOpType.REPLACE) chunk = raw;
       else if (op.type === PayloadOpType.REPLACE_BZ) chunk = decompressBzip2(raw);
       else if (op.type === PayloadOpType.REPLACE_XZ) chunk = decompressXz(raw);
-      else throw new Error('Incremental or unsupported OTA operation: ' + op.type);
+      else if (op.type === PayloadOpType.ZSTD) chunk = decompressZstd(raw);
+      else throw new Error('Only full OTA operations are supported.');
     }
     if (chunk.length !== expected) throw new Error('Decoded OTA operation has an unexpected size.');
     yield { bytes: chunk, extents: op.dstExtents };
@@ -423,6 +447,13 @@ export async function* streamPartition(url, dataStart, partition, blockSize, fet
 }
 
 export async function extractPartitionBytes(manifest, partition, gzipCompress, fetchImpl = fetch) {
+  delete partition.verification;
+  if (
+    manifest.incremental ||
+    partition.incremental ||
+    partition.operations.some((op) => ![0, 1, 6, 7, 8, 17].includes(op.type))
+  )
+    throw new Error('Incremental or unsupported OTA. Only full OTA images can be extracted.');
   if (
     !Number.isSafeInteger(partition.size) ||
     partition.size < 0 ||
@@ -430,6 +461,48 @@ export async function extractPartitionBytes(manifest, partition, gzipCompress, f
   ) {
     throw new Error('Partition exceeds the 128 MiB extraction limit.');
   }
+  if (!/^[a-f0-9]{64}$/.test(partition.hash || ''))
+    throw new Error('OTA partition is missing its SHA-256 hash.');
+  const stats = {
+    downloadedBytes: manifest.downloadedBytes || 0,
+    totalSize: manifest.totalZipSize,
+  };
+  const client = createRangeClient(fetchImpl, stats);
+  const rangedFetch = (...args) => fetchImpl(...args);
+  rangedFetch.rangeClient = client;
+  const intervals = [];
+  for (const op of partition.operations) {
+    if (
+      !Number.isSafeInteger(op.dataOffset) ||
+      op.dataOffset < 0 ||
+      !Number.isSafeInteger(op.dataLength) ||
+      op.dataLength < 0 ||
+      op.dataLength > MAX_PARTITION_RAW_BYTES ||
+      (manifest.totalZipSize &&
+        manifest.dataStart + op.dataOffset + op.dataLength > manifest.totalZipSize)
+    )
+      throw new Error('Invalid OTA operation data range.');
+    for (const extent of op.dstExtents) {
+      const start = extent.startBlock * manifest.blockSize;
+      const end = start + extent.numBlocks * manifest.blockSize;
+      if (
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) ||
+        start < 0 ||
+        end <= start ||
+        end > partition.size
+      )
+        throw new Error('OTA extent is outside its partition.');
+      intervals.push([start, end]);
+    }
+  }
+  intervals.sort((a, b) => a[0] - b[0]);
+  let covered = 0;
+  for (const [start, end] of intervals) {
+    if (start !== covered) throw new Error('OTA partition has overlapping or missing extents.');
+    covered = end;
+  }
+  if (covered !== partition.size) throw new Error('OTA partition is incomplete.');
   const output = new Uint8Array(partition.size);
   let written = 0;
   for await (const { bytes, extents } of streamPartition(
@@ -437,7 +510,7 @@ export async function extractPartitionBytes(manifest, partition, gzipCompress, f
     manifest.dataStart,
     partition,
     manifest.blockSize,
-    fetchImpl,
+    rangedFetch,
   )) {
     let offset = 0;
     for (const extent of extents) {
@@ -451,5 +524,9 @@ export async function extractPartitionBytes(manifest, partition, gzipCompress, f
     }
   }
   if (written !== partition.size) throw new Error('OTA partition is incomplete.');
+  const hash = sha256(output);
+  if (hash !== partition.hash)
+    throw new Error('SHA-256 mismatch: expected ' + partition.hash + ', got ' + hash);
+  partition.verification = { hash, verified: true, downloadedBytes: stats.downloadedBytes };
   return gzipCompress ? gzipSync(output) : output;
 }

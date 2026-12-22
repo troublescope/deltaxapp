@@ -221,13 +221,20 @@ export class DumpModule extends BaseModule {
     if (bytes.length > TELEGRAM_RAW_LIMIT_BYTES)
       throw new Error('The compressed image exceeds the Telegram upload limit.');
     const archiveName = manifest.url.split('/').pop()?.split('?')[0] || 'ota.zip';
-    const caption = renderDumpCaption(
+    let caption = renderDumpCaption(
       fileName,
       archiveName,
       partition,
       useGzip ? bytes.length : undefined,
     );
 
+    caption +=
+      '\nSHA-256: <code>' +
+      partition.verification.hash +
+      '</code> (verified)' +
+      '\nDownloaded: <code>' +
+      partition.verification.downloadedBytes +
+      ' bytes</code>';
     const sent = await ctx.api.sendDocument(chatId, new InputFile(bytes, fileName), {
       caption,
       parse_mode: 'HTML',
@@ -338,7 +345,10 @@ export class DumpModule extends BaseModule {
           if (!part) {
             await ctx.api.sendMessage(
               targetChatId,
-              statusLine('warn', `${reqName} was not found in payload.bin`),
+              statusLine(
+                'warn',
+                `${reqName} was not found in payload.bin. Available: ${manifest.partitions.map((p) => p.name).join(', ')}`,
+              ),
               { parse_mode: 'HTML' },
             );
             continue;

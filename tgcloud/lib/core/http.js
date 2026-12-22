@@ -3,13 +3,26 @@ import { fetch as platformFetch } from 'sdk';
 
 export function publicUrl(value) {
   const url = new URL(value);
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = url.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  const numeric = /^(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*$/i.test(host);
+  const ipv4 =
+    /^\d+\.\d+\.\d+\.\d+$/.test(host) &&
+    host.split('.').every((p) => /^(0|[1-9]\d*)$/.test(p) && Number(p) <= 255);
   if (
     !['http:', 'https:'].includes(url.protocol) ||
     url.username ||
     url.password ||
     !host.includes('.') ||
-    /^(localhost|.*\.localhost|.*\.local|.*\.internal)$/.test(host) ||
+    host.includes(':') ||
+    host.includes('%') ||
+    (numeric && !ipv4) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    /^198\.(18|19)\./.test(host) ||
+    /^(192\.0\.(0|2)|198\.51\.100|203\.0\.113)\./.test(host) ||
+    /^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan|.*\.home|.*\.test)$/.test(host) ||
     /^(0|10|127|169\.254|192\.168)\./.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^(22[4-9]|23\d|24\d|25[0-5])\./.test(host)
@@ -36,7 +49,7 @@ export async function readBytes(body, maxBytes = 16 * 1024 * 1024) {
   }
   return output;
 }
-export async function fetch(url, { signal: _signal, maxBytes, ...options } = {}) {
+export async function fetch(url, { maxBytes, ...options } = {}) {
   const response = await platformFetch(publicUrl(url), options);
   return {
     status: response.status,
