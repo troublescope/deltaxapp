@@ -380,13 +380,10 @@ export async function parsePayloadManifest(url, fetchImpl = fetch) {
   const textDecoder = new TextDecoder();
   let blockSize = 4096;
   const partitions = [];
-  let minorVersion = 0;
 
   for (const f of iterProtoFields(manifestBuf)) {
     if (f.field === 3 && typeof f.value === 'number') {
       blockSize = f.value;
-    } else if (f.field === 12 && typeof f.value === 'number') {
-      minorVersion = f.value;
     } else if (f.field === 13 && f.value instanceof Uint8Array) {
       partitions.push(parsePartitionUpdate(f.value, textDecoder));
     }
@@ -403,7 +400,9 @@ export async function parsePayloadManifest(url, fetchImpl = fetch) {
     dataStart,
     blockSize,
     downloadedBytes: stats.downloadedBytes,
-    incremental: minorVersion !== 0,
+    // Payload minor_version identifies the manifest format, not whether the
+    // OTA is incremental. Incremental status is tracked per partition update.
+    incremental: false,
     partitions,
   };
 }

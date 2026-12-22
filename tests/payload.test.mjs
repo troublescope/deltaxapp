@@ -263,6 +263,7 @@ describe('Deltax App - OTA Payload Range Extractor & Bzip2', () => {
 
     const manifestBytes = concatBytes(
       pbVarint(3, 1), // byte-sized blocks for this synthetic fixture
+      pbVarint(12, 1), // nonzero minor_version is valid for full payloads
       pbBytes(13, partLk),
       pbBytes(13, partBoot),
       pbBytes(13, partSystem),
@@ -283,6 +284,7 @@ describe('Deltax App - OTA Payload Range Extractor & Bzip2', () => {
 
     const manifest = await parsePayloadManifest('https://example.com/ota.zip', mockFetch);
     assert.equal(manifest.blockSize, 1);
+    assert.equal(manifest.incremental, false);
     assert.equal(manifest.partitions.length, 3);
 
     const lk = manifest.partitions.find((p) => p.name === 'lk');
