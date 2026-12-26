@@ -19,6 +19,8 @@ in this project.
 
 ## Layout
 
+**Edit `src/` only for bot code.** `npm run build` generates `tgcloud/` from the matching source paths. TypeScript files use `.js` import specifiers. Run the build before direct CLI calls. Never pull over generated files without saving changes separately.
+
 Everything the platform runs lives in the **`tgcloud/`** folder. The rest of the
 project root is yours (a mini-app front-end, config, docs).
 

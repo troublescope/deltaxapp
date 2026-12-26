@@ -12,7 +12,7 @@
 
 ---
 
-Delta runs on Telegram Serverless. Six of the seven modules from [DeltaUniverse/DeltaxApp](https://github.com/DeltaUniverse/DeltaxApp) are active. Android OTA extraction is disabled by `DUMP_ENABLED` in `tgcloud/lib/modules/index.js`, including `/dump`, `/ota`, `/payload` and guest ZIP links. AI and Cloudflare bindings are excluded.
+Delta runs on Telegram Serverless. Six of the seven modules from [DeltaUniverse/DeltaxApp](https://github.com/DeltaUniverse/DeltaxApp) are active. Android OTA extraction is disabled by `DUMP_ENABLED` in `src/lib/modules/index.ts`, including `/dump`, `/ota`, `/payload` and guest ZIP links. AI and Cloudflare bindings are excluded.
 
 ## Commands
 
@@ -31,6 +31,10 @@ use links in replied messages. In groups, use `/command@deltaxapp` or mention th
 bot before the command. Standard inline queries and guest messages are supported;
 inline mode must be enabled through BotFather. Group greetings say “Welcome,
 {name}.” and can be disabled.
+
+## Development
+
+Edit bot modules under `src/`. `npm run build` compiles strict TypeScript and stages the JavaScript modules in `tgcloud/`. This folder is generated; run the build before direct CLI commands. `npm test` and `npm run deploy` build automatically.
 
 ## Setup and deployment
 

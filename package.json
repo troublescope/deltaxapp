@@ -2,18 +2,22 @@
   "name": "deltaxapp",
   "private": true,
   "devDependencies": {
+    "@grammyjs/types": "^5.2.0",
     "@tgcloud/cli": "^0.3.0",
     "esbuild": "^0.28.2",
-    "prettier": "^3.8.1"
+    "prettier": "^3.8.1",
+    "typescript": "^7.1.2"
   },
   "scripts": {
     "deploy": "npm run check && npm test && tgcloud push",
-    "status": "tgcloud status",
-    "run": "tgcloud run",
+    "status": "npm run build && tgcloud status",
+    "run": "npm run build && tgcloud run",
     "test": "npm run build:dump-api && node --import ./tests/setup.mjs --test tests/*.test.mjs",
-    "check": "node scripts/check.mjs",
+    "check": "npm run build && node scripts/check.mjs",
     "migrate": "tgcloud migrate --safe",
-    "build:dump-api": "node scripts/build-dump-api.mjs"
+    "build:dump-api": "npm run build && node scripts/build-dump-api.mjs",
+    "build": "tsc && node scripts/build.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "type": "module"
 }
