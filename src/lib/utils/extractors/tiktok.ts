@@ -1,3 +1,5 @@
+import { field, text, list, count, isRecord } from '../../core/json.js';
+import type { MediaItem } from '../media.js';
 import { fetch } from '../../core/http.js';
 
 export const TIKTOK_VM_REGEX =
@@ -9,11 +11,11 @@ export const TIKTOK_URL_REGEX =
 export const TIKTOK_LIVE_REGEX =
   /https?:\/\/(?:(?:www|m)\.)?(?:vx)?tiktok\.com\/(?:@(?<username>[\w.-]+)\/)?live(?:\?[^\s"'<>]*)?/i;
 
-export function isTikTokLiveUrl(url) {
+export function isTikTokLiveUrl(url: string) {
   return TIKTOK_LIVE_REGEX.test(url) || url.includes('/live') || url.includes('ugbiz_name=LIVE');
 }
 
-function extractUniversalData(html) {
+function extractUniversalData(html: string) {
   const marker = 'id="__UNIVERSAL_DATA_FOR_REHYDRATION__"';
   const markerPos = html.indexOf(marker);
   if (markerPos === -1) return null;
@@ -30,7 +32,7 @@ function extractUniversalData(html) {
 /**
  * Resolve vm.tiktok.com / vt.tiktok.com short URLs
  */
-export async function resolveTikTokShortUrl(url) {
+export async function resolveTikTokShortUrl(url: string) {
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -50,7 +52,7 @@ export async function resolveTikTokShortUrl(url) {
  * Method 1: TikWM Guest API (GET + POST fallback, with hd=1).
  * From DeltaBox/PagerApi.
  */
-async function extractViaTikWM(url) {
+async function extractViaTikWM(url: string) {
   const endpoints = ['https://www.tikwm.com/api/', 'https://tikwm.com/api/'];
 
   for (const endpoint of endpoints) {
@@ -66,7 +68,7 @@ async function extractViaTikWM(url) {
 
       if (res.ok) {
         const json = await res.json();
-        if (json?.code === 0 && json.data) {
+        if (isRecord(json) && json.code === 0 && json.data) {
           return parseTikWMData(json.data);
         }
       }
@@ -84,7 +86,7 @@ async function extractViaTikWM(url) {
 
       if (postRes.ok) {
         const json = await postRes.json();
-        if (json?.code === 0 && json.data) {
+        if (isRecord(json) && json.code === 0 && json.data) {
           return parseTikWMData(json.data);
         }
       }
@@ -94,11 +96,13 @@ async function extractViaTikWM(url) {
   return null;
 }
 
-function parseTikWMData(data) {
-  const items = [];
+function parseTikWMData(data: unknown) {
+  if (!isRecord(data)) return null;
+  const items: MediaItem[] = [];
 
   if (Array.isArray(data.images) && data.images.length > 0) {
     for (const imgUrl of data.images) {
+      if (typeof imgUrl !== 'string') continue;
       items.push({
         type: 'photo',
         url: imgUrl,
@@ -106,15 +110,15 @@ function parseTikWMData(data) {
     }
   } else {
     const rawPlay = data.hdplay || data.play || data.wmplay;
-    if (rawPlay) {
+    if (typeof rawPlay === 'string' && rawPlay) {
       const videoUrl = rawPlay.startsWith('http') ? rawPlay : `https://www.tikwm.com${rawPlay}`;
 
       items.push({
         type: 'video',
         url: videoUrl,
-        thumbnailUrl: data.cover,
-        width: data.width,
-        height: data.height,
+        thumbnailUrl: text(data, 'cover'),
+        width: count(data, 'width'),
+        height: count(data, 'height'),
       });
     }
   }
@@ -124,10 +128,10 @@ function parseTikWMData(data) {
   return {
     platform: 'tiktok',
     id: String(data.id || ''),
-    caption: data.title || '',
+    caption: text(data, 'title') || '',
     author: {
-      name: data.author?.nickname,
-      username: data.author?.unique_id,
+      name: text(data, 'author', 'nickname'),
+      username: text(data, 'author', 'unique_id'),
     },
     stats: {
       likes: typeof data.digg_count === 'number' ? data.digg_count : undefined,
@@ -142,7 +146,7 @@ function parseTikWMData(data) {
 /**
  * Method 2: Extract TikTok media via Web Rehydration Scraping
  */
-async function extractViaWebRehydration(id) {
+async function extractViaWebRehydration(id: string) {
   try {
     const videoUrl = `https://www.tiktok.com/@_/video/${id}`;
     const res = await fetch(videoUrl, {
@@ -162,14 +166,23 @@ async function extractViaWebRehydration(id) {
     if (!rawJson) return null;
 
     const data = JSON.parse(rawJson);
-    const itemInfo = data?.__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct;
+    const itemInfo = field(
+      data,
+      '__DEFAULT_SCOPE__',
+      'webapp.video-detail',
+      'itemInfo',
+      'itemStruct',
+    );
     if (!itemInfo) return null;
 
-    const items = [];
+    const items: MediaItem[] = [];
 
-    if (Array.isArray(itemInfo.imagePost?.images) && itemInfo.imagePost.images.length > 0) {
-      for (const img of itemInfo.imagePost.images) {
-        const imgUrl = img.imageURL?.urlList?.[0] || img.displayImage?.urlList?.[0];
+    const images = list(itemInfo, 'imagePost', 'images');
+    const play = text(itemInfo, 'video', 'playAddr');
+    if (images.length) {
+      for (const img of images) {
+        const imgUrl =
+          text(img, 'imageURL', 'urlList', 0) || text(img, 'displayImage', 'urlList', 0);
         if (imgUrl) {
           items.push({
             type: 'photo',
@@ -177,13 +190,13 @@ async function extractViaWebRehydration(id) {
           });
         }
       }
-    } else if (itemInfo.video?.playAddr) {
+    } else if (play) {
       items.push({
         type: 'video',
-        url: itemInfo.video.playAddr,
-        thumbnailUrl: itemInfo.video.cover,
-        width: itemInfo.video.width,
-        height: itemInfo.video.height,
+        url: play,
+        thumbnailUrl: text(itemInfo, 'video', 'cover'),
+        width: count(itemInfo, 'video', 'width'),
+        height: count(itemInfo, 'video', 'height'),
       });
     }
 
@@ -191,11 +204,11 @@ async function extractViaWebRehydration(id) {
 
     return {
       platform: 'tiktok',
-      id: String(itemInfo.id || id),
-      caption: itemInfo.desc || '',
+      id: String(field(itemInfo, 'id') || id),
+      caption: text(itemInfo, 'desc') || '',
       author: {
-        name: itemInfo.author?.nickname,
-        username: itemInfo.author?.uniqueId,
+        name: text(itemInfo, 'author', 'nickname'),
+        username: text(itemInfo, 'author', 'uniqueId'),
       },
       items,
     };
@@ -207,7 +220,7 @@ async function extractViaWebRehydration(id) {
 /**
  * Method 3: Extract TikTok LIVE stream details (Title, Host, Cover photo, Viewers)
  */
-async function extractTikTokLive(url) {
+async function extractTikTokLive(url: string) {
   let title = 'TikTok LIVE';
   let coverUrl = '';
   let nickname = '';
@@ -246,23 +259,22 @@ async function extractTikTokLive(url) {
       try {
         const data = JSON.parse(sigiMatch[1]);
 
-        const userInfo = data.LiveRoom?.liveRoomUserInfo;
-        const liveRoom = userInfo?.liveRoom;
-        const user = userInfo?.user;
-
-        if (liveRoom?.title) title = liveRoom.title;
-        if (typeof liveRoom?.status === 'number') {
-          isLiveActive = liveRoom.status === 2;
-        }
+        const userInfo = field(data, 'LiveRoom', 'liveRoomUserInfo');
+        const room = field(userInfo, 'liveRoom'),
+          user = field(userInfo, 'user');
+        title = text(room, 'title') || title;
+        const status = count(room, 'status');
+        if (status !== undefined) isLiveActive = status === 2;
         coverUrl =
-          liveRoom?.squareCoverImg ||
-          liveRoom?.coverUrl ||
-          user?.avatarLarger ||
-          user?.avatarMedium ||
+          text(room, 'squareCoverImg') ||
+          text(room, 'coverUrl') ||
+          text(user, 'avatarLarger') ||
+          text(user, 'avatarMedium') ||
           '';
-        if (user?.nickname) nickname = user.nickname;
-        if (user?.uniqueId) username = user.uniqueId;
-        viewers = liveRoom?.liveRoomStats?.userCount ?? liveRoom?.liveRoomStats?.enterCount;
+        nickname = text(user, 'nickname') || nickname;
+        username = text(user, 'uniqueId') || username;
+        viewers =
+          count(room, 'liveRoomStats', 'userCount') ?? count(room, 'liveRoomStats', 'enterCount');
       } catch {}
     }
 
@@ -282,7 +294,7 @@ async function extractTikTokLive(url) {
       'https://p16-va-tiktok.ibyteimg.com/obj/musically-maliva-obj/c2ba83c0765971481b7a2d1e57c6b9bb.png';
   }
 
-  const items = [
+  const items: MediaItem[] = [
     {
       type: 'photo',
       url: coverUrl,
@@ -315,7 +327,7 @@ async function extractTikTokLive(url) {
 /**
  * Extract TikTok media: TikWM API -> Web Rehydration Scraping -> LIVE stream extraction
  */
-export async function extractTikTok(inputUrl) {
+export async function extractTikTok(inputUrl: string) {
   let url = inputUrl;
 
   if (TIKTOK_VM_REGEX.test(url)) {

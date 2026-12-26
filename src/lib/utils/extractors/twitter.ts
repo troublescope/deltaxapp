@@ -1,8 +1,23 @@
+import { field, text, list, count, isRecord } from '../../core/json.js';
+import type { MediaItem } from '../media.js';
 import { fetch } from '../../core/http.js';
 
 const TWITTER_BEARER =
   'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
 
+function bestVideo(variants: unknown[]) {
+  let best: string | undefined,
+    rate = -1;
+  for (const variant of variants) {
+    const url = text(variant, 'url');
+    const bitrate = count(variant, 'bitrate') ?? 0;
+    if (url && text(variant, 'content_type') === 'video/mp4' && bitrate > rate) {
+      best = url;
+      rate = bitrate;
+    }
+  }
+  return best;
+}
 export const TWITTER_URL_REGEX =
   /https?:\/\/(?:www\.)?(?:fx|vx|fixup)?(?:twitter|x)\.com\/(?:[^/\s]+)\/status\/(?<id>\d+)/i;
 
@@ -11,7 +26,7 @@ export const TCO_URL_REGEX = /https?:\/\/t\.co\/(?<id>[\w-]+)/i;
 /**
  * Resolve t.co short links to canonical tweet URL
  */
-export async function resolveTco(url) {
+export async function resolveTco(url: string) {
   try {
     const res = await fetch(url, { method: 'HEAD', redirect: 'follow' });
     return res.url || url;
@@ -24,7 +39,7 @@ export async function resolveTco(url) {
  * Method 1: FxTwitter API (Fastest, rich metadata, all video variants).
  * Sourced from DeltaBox/PagerApi.
  */
-async function extractViaFxTwitter(tweetId) {
+async function extractViaFxTwitter(tweetId: string) {
   try {
     const apiUrl = `https://api.fxtwitter.com/status/${tweetId}`;
     const res = await fetch(apiUrl, {
@@ -37,69 +52,29 @@ async function extractViaFxTwitter(tweetId) {
 
     if (!res.ok) return null;
     const data = await res.json();
-    if (!data?.tweet) return null;
-
-    const tweet = data.tweet;
+    const tweet = field(data, 'tweet');
+    if (!tweet) return null;
     const author = {
-      name: tweet.author?.name,
-      username: tweet.author?.screen_name,
+      name: text(tweet, 'author', 'name'),
+      username: text(tweet, 'author', 'screen_name'),
     };
-    const caption = tweet.text || '';
-    const items = [];
-
-    const allMedia = tweet.media?.all || [];
-    if (allMedia.length > 0) {
-      for (const m of allMedia) {
-        if (m.type === 'video' || m.type === 'gif') {
-          const variants = m.variants || [];
-          const mp4s = variants
-            .filter((v) => v.content_type === 'video/mp4' && Boolean(v.url))
-            .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-
-          const bestUrl = mp4s[0]?.url || m.url;
-          if (bestUrl) {
-            items.push({
-              type: 'video',
-              url: bestUrl,
-              thumbnailUrl: m.thumbnail_url,
-              width: m.width,
-              height: m.height,
-            });
-          }
-        } else if (m.type === 'photo' && m.url) {
-          items.push({
-            type: 'photo',
-            url: m.url,
-            width: m.width,
-            height: m.height,
-          });
-        }
-      }
-    } else if (tweet.media?.photos && tweet.media.photos.length > 0) {
-      for (const p of tweet.media.photos) {
+    const caption = text(tweet, 'text') || '';
+    const items: MediaItem[] = [];
+    const media = field(tweet, 'media');
+    const all = list(media, 'all');
+    for (const m of all.length ? all : [...list(media, 'photos'), ...list(media, 'videos')]) {
+      const kind = text(m, 'type') ?? (field(m, 'variants') ? 'video' : 'photo');
+      const video = kind === 'video' || kind === 'gif';
+      const url = (video ? bestVideo(list(m, 'variants')) : undefined) || text(m, 'url');
+      if (url && (video || kind === 'photo'))
         items.push({
-          type: 'photo',
-          url: p.url,
+          type: video ? 'video' : 'photo',
+          url,
+          thumbnailUrl: text(m, 'thumbnail_url'),
+          width: count(m, 'width'),
+          height: count(m, 'height'),
         });
-      }
-    } else if (tweet.media?.videos && tweet.media.videos.length > 0) {
-      for (const v of tweet.media.videos) {
-        const variants = v.variants || [];
-        const mp4s = variants
-          .filter((va) => va.content_type === 'video/mp4' && Boolean(va.url))
-          .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-
-        const bestUrl = mp4s[0]?.url || v.url;
-        if (bestUrl) {
-          items.push({
-            type: 'video',
-            url: bestUrl,
-            thumbnailUrl: v.thumbnail_url,
-          });
-        }
-      }
     }
-
     if (items.length > 0) {
       return {
         platform: 'twitter',
@@ -107,10 +82,15 @@ async function extractViaFxTwitter(tweetId) {
         caption,
         author,
         stats: {
-          likes: typeof tweet.likes === 'number' ? tweet.likes : tweet.favorites,
-          comments: typeof tweet.replies === 'number' ? tweet.replies : undefined,
-          shares: typeof tweet.retweets === 'number' ? tweet.retweets : undefined,
-          views: typeof tweet.views === 'number' ? tweet.views : undefined,
+          likes:
+            typeof count(tweet, 'likes') === 'number'
+              ? count(tweet, 'likes')
+              : count(tweet, 'favorites'),
+          comments:
+            typeof count(tweet, 'replies') === 'number' ? count(tweet, 'replies') : undefined,
+          shares:
+            typeof count(tweet, 'retweets') === 'number' ? count(tweet, 'retweets') : undefined,
+          views: typeof count(tweet, 'views') === 'number' ? count(tweet, 'views') : undefined,
         },
         items,
       };
@@ -136,7 +116,7 @@ async function getGuestToken() {
     });
     if (!res.ok) return null;
     const data = await res.json();
-    return data.guest_token || null;
+    return text(data, 'guest_token') || null;
   } catch {
     return null;
   }
@@ -145,7 +125,7 @@ async function getGuestToken() {
 /**
  * Method 2: Extract Twitter media using Twitter GraphQL Guest Mode API
  */
-async function extractViaGuestApi(tweetId) {
+async function extractViaGuestApi(tweetId: string) {
   const guestToken = await getGuestToken();
   if (!guestToken) return null;
 
@@ -181,40 +161,21 @@ async function extractViaGuestApi(tweetId) {
 
   if (!res.ok) return null;
   const data = await res.json();
-  const tweetResult = data?.data?.tweetResult?.result;
-  if (!tweetResult) return null;
-
-  const tweet = tweetResult.legacy || tweetResult.tweet?.legacy;
-  if (!tweet) return null;
-
-  const user = tweetResult.core?.user_results?.result?.legacy;
-  const caption = tweet.full_text || '';
-  const mediaEntities = tweet.extended_entities?.media || tweet.entities?.media || [];
-
-  const items = [];
-
-  for (const entity of mediaEntities) {
-    if (entity.type === 'video' || entity.type === 'animated_gif') {
-      const variants = entity.video_info?.variants || [];
-      const mp4s = variants
-        .filter((v) => v.content_type === 'video/mp4' && Boolean(v.url))
-        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-
-      if (mp4s.length > 0) {
-        items.push({
-          type: 'video',
-          url: mp4s[0].url,
-          thumbnailUrl: entity.media_url_https,
-        });
-      }
-    } else if (entity.type === 'photo' && entity.media_url_https) {
-      items.push({
-        type: 'photo',
-        url: entity.media_url_https,
-      });
-    }
+  const result = field(data, 'data', 'tweetResult', 'result');
+  const tweet = field(result, 'legacy') || field(result, 'tweet', 'legacy');
+  const user = field(result, 'core', 'user_results', 'result', 'legacy');
+  const caption = text(tweet, 'full_text') || '';
+  const items: MediaItem[] = [];
+  for (const entity of list(
+    field(tweet, 'extended_entities', 'media') || field(tweet, 'entities', 'media'),
+  )) {
+    const type = text(entity, 'type');
+    const photo = text(entity, 'media_url_https');
+    if (type === 'video' || type === 'animated_gif') {
+      const url = bestVideo(list(entity, 'video_info', 'variants'));
+      if (url) items.push({ type: 'video', url, thumbnailUrl: photo });
+    } else if (type === 'photo' && photo) items.push({ type: 'photo', url: photo });
   }
-
   if (items.length === 0) return null;
 
   return {
@@ -222,8 +183,8 @@ async function extractViaGuestApi(tweetId) {
     id: tweetId,
     caption,
     author: {
-      name: user?.name,
-      username: user?.screen_name,
+      name: text(user, 'name'),
+      username: text(user, 'screen_name'),
     },
     items,
   };
@@ -232,7 +193,7 @@ async function extractViaGuestApi(tweetId) {
 /**
  * Method 3: Fallback VxTwitter API
  */
-async function extractViaVxTwitter(tweetId) {
+async function extractViaVxTwitter(tweetId: string) {
   try {
     const res = await fetch(`https://api.vxtwitter.com/Twitter/status/${tweetId}`, {
       headers: {
@@ -242,12 +203,13 @@ async function extractViaVxTwitter(tweetId) {
 
     if (!res.ok) return null;
     const data = await res.json();
-    if (!data || data.error) return null;
+    if (!isRecord(data) || data.error) return null;
 
-    const items = [];
+    const items: MediaItem[] = [];
 
     if (data.mediaURLs && Array.isArray(data.mediaURLs)) {
       for (const mUrl of data.mediaURLs) {
+        if (typeof mUrl !== 'string') continue;
         const isVideo =
           mUrl.includes('.mp4') || mUrl.includes('/video/') || data.hasMedia === 'video';
 
@@ -263,10 +225,10 @@ async function extractViaVxTwitter(tweetId) {
     return {
       platform: 'twitter',
       id: tweetId,
-      caption: data.text || '',
+      caption: text(data, 'text') || '',
       author: {
-        name: data.user_name,
-        username: data.user_screen_name,
+        name: text(data, 'user_name'),
+        username: text(data, 'user_screen_name'),
       },
       items,
     };
@@ -279,7 +241,7 @@ async function extractViaVxTwitter(tweetId) {
  * Extract Twitter media chaining:
  * FxTwitter API -> Twitter GraphQL Guest API -> VxTwitter
  */
-export async function extractTwitter(inputUrl) {
+export async function extractTwitter(inputUrl: string) {
   let url = inputUrl;
   if (TCO_URL_REGEX.test(url)) {
     url = await resolveTco(url);
@@ -294,7 +256,7 @@ export async function extractTwitter(inputUrl) {
     return fxResult;
   }
 
-  const guestResult = await extractViaGuestApi(tweetId);
+  const guestResult = await extractViaGuestApi(tweetId).catch(() => null);
   if (guestResult && guestResult.items.length > 0) {
     return guestResult;
   }

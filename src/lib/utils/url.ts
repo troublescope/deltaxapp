@@ -1,3 +1,4 @@
+import type { Message, MessageEntity } from '@grammyjs/types';
 import { URL } from '../core/url.js';
 /**
  * Copyright (c) 2026 Deltax App
@@ -9,7 +10,7 @@ import { escapeRegex } from './misc.js';
 import { extractMessageUrls } from './telegram.js';
 import { findSupportedUrl } from './extractors/index.js';
 
-export function parseDomainAndUrl(raw) {
+export function parseDomainAndUrl(raw: string) {
   if (!raw) return null;
   let targetUrl = raw.trim();
   targetUrl = targetUrl.replace(/[.,;:!?)]+$/, '');
@@ -29,7 +30,12 @@ export function parseDomainAndUrl(raw) {
   }
 }
 
-export function extractTargetUrl(text, replyMsg, customPrefix, msgEntities) {
+export function extractTargetUrl(
+  text: string,
+  replyMsg?: Message,
+  customPrefix?: string,
+  msgEntities?: MessageEntity[],
+) {
   if (msgEntities) {
     for (const ent of msgEntities) {
       if (ent.type === 'text_link' && ent.url) {
@@ -82,7 +88,12 @@ export function extractTargetUrl(text, replyMsg, customPrefix, msgEntities) {
   return null;
 }
 
-export function extractDownloadTarget(text, replyMsg, _customPrefix, msgEntities) {
+export function extractDownloadTarget(
+  text: string,
+  replyMsg?: Message,
+  _customPrefix?: string,
+  msgEntities?: MessageEntity[],
+) {
   if (msgEntities) {
     for (const ent of msgEntities) {
       if (ent.type === 'text_link' && ent.url) {

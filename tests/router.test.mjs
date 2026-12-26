@@ -267,3 +267,69 @@ test('wallpaper callbacks reject invalid inputs and shared chats before fetching
   assert.equal(requests, 0);
   assert.equal(calls.filter((c) => c.method === 'answerCallbackQuery').length, 4);
 });
+
+test('Instagram reads carousel media and captions from embedded data', async () => {
+  const media = {
+    caption: { text: 'Cats & dogs' },
+    user: { username: 'pets' },
+    like_count: 3,
+    carousel_media: [
+      { display_uri: 'https://example.com/cat.jpg' },
+      { video_url: 'https://example.com/dog.mp4' },
+    ],
+  };
+  globalThis.testFetch = async () =>
+    new Response(`<script>${JSON.stringify({ nested: { xig_polaris_media: media } })}</script>`);
+  await handleMessage('message', message('/dl https://www.instagram.com/p/ABC/'));
+  const group = calls.at(-1).params.media;
+  assert.deepEqual(
+    group.map((i) => i.type),
+    ['photo', 'video'],
+  );
+  assert.match(group[0].caption, /Cats &amp; dogs/);
+});
+
+test('TikTok selects the high definition video from a linked caption', async () => {
+  globalThis.testFetch = async () =>
+    Response.json({ code: 0, data: { title: 'Video', hdplay: '/test.mp4', play: '/low.mp4' } });
+  const { text, ...msg } = message('/dl post');
+  await handleMessage('message', {
+    ...msg,
+    caption: text,
+    caption_entities: [
+      {
+        type: 'text_link',
+        offset: 4,
+        length: 4,
+        url: 'https://www.tiktok.com/@foo/video/1234567890123456789',
+      },
+    ],
+  });
+  assert.equal(calls.at(-1).params.video, 'https://www.tikwm.com/test.mp4');
+});
+
+test('X picks the highest bitrate MP4 and ignores incompatible formats', async () => {
+  globalThis.testFetch = async () =>
+    Response.json({
+      tweet: {
+        media: {
+          all: [
+            {
+              type: 'video',
+              variants: [
+                { url: 'https://example.com/low', bitrate: 1, content_type: 'video/mp4' },
+                { url: 'https://example.com/high', bitrate: 10, content_type: 'video/mp4' },
+                {
+                  url: 'https://example.com/playlist',
+                  bitrate: 20,
+                  content_type: 'application/x-mpegURL',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+  await handleMessage('message', message('/dl https://x.com/foo/status/123'));
+  assert.equal(calls.at(-1).params.video, 'https://example.com/high');
+});

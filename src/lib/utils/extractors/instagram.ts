@@ -1,3 +1,5 @@
+import { field, text, list, count, isRecord } from '../../core/json.js';
+import type { MediaItem } from '../media.js';
 import { URL, URLSearchParams, decodeBase64 } from '../../core/url.js';
 import { fetch } from '../../core/http.js';
 
@@ -9,8 +11,8 @@ export const INSTAGRAM_SHARE_REGEX =
 export const INSTAGRAM_URL_REGEX =
   /https?:\/\/(?:www\.)?(?:dd)?instagram\.com\/(?:reels?|p|tv)\/(?<id>[a-zA-Z0-9_-]+)/i;
 
-function findObjectWithKey(obj, targetKey, depth = 0) {
-  if (!obj || typeof obj !== 'object' || depth > 12) return null;
+function findObjectWithKey(obj: unknown, targetKey: string, depth = 0): unknown {
+  if (!isRecord(obj) || depth > 12) return null;
   const record = obj;
   if (Object.prototype.hasOwnProperty.call(record, targetKey)) {
     return record[targetKey];
@@ -28,7 +30,7 @@ function findObjectWithKey(obj, targetKey, depth = 0) {
 /**
  * Decode JWT payload without external libraries.
  */
-function decodeJwtPayload(tokenUrl) {
+function decodeJwtPayload(tokenUrl: string) {
   try {
     const urlObj = new URL(tokenUrl);
     const token = urlObj.searchParams.get('token');
@@ -37,7 +39,7 @@ function decodeJwtPayload(tokenUrl) {
     if (parts.length < 2) return null;
     let b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     while (b64.length % 4 !== 0) b64 += '=';
-    return JSON.parse(decodeBase64(b64));
+    return { url: text(JSON.parse(decodeBase64(b64)), 'url') };
   } catch {
     return null;
   }
@@ -47,8 +49,8 @@ function decodeJwtPayload(tokenUrl) {
  * Zero-eval SnapSave unpacker (100% serverless safe).
  * From DeltaBox/PagerApi.
  */
-function decodeSnapSave(h, _u, n, t, e, _r) {
-  function decodeBase(d, eVal, fVal) {
+function decodeSnapSave(h: string, _u: number, n: string, t: number, e: number, _r: number) {
+  function decodeBase(d: string, eVal: number, fVal: number) {
     const chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/';
     const hStr = chars.slice(0, eVal);
     const iStr = chars.slice(0, fVal);
@@ -61,6 +63,7 @@ function decodeSnapSave(h, _u, n, t, e, _r) {
       }, 0);
     let k = '';
     let temp = jVal;
+    if (!Number.isFinite(temp)) throw new Error('Invalid encoded number');
     while (temp > 0) {
       k = iStr[temp % fVal] + k;
       temp = Math.floor(temp / fVal);
@@ -90,7 +93,7 @@ function decodeSnapSave(h, _u, n, t, e, _r) {
 /**
  * Resolve Instagram share/ links to canonical URL
  */
-export async function resolveInstagramShareUrl(url) {
+export async function resolveInstagramShareUrl(url: string) {
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -109,7 +112,7 @@ export async function resolveInstagramShareUrl(url) {
 /**
  * Method 1: Googlebot SSR (Guest mode for Carousels, Photos, Reels)
  */
-async function extractViaSSR(shortcode) {
+async function extractViaSSR(shortcode: string) {
   try {
     const url = `https://www.instagram.com/p/${shortcode}/`;
     const res = await fetch(url, {
@@ -144,59 +147,24 @@ async function extractViaSSR(shortcode) {
         const polarisMedia = findObjectWithKey(json, 'xig_polaris_media');
         if (!polarisMedia) continue;
 
-        const media = polarisMedia.if_not_gated_logged_out || polarisMedia;
-        const author = {
-          name: media.user?.full_name || media.user?.username,
-          username: media.user?.username,
-        };
-        const caption = media.caption?.text || '';
+        const media = field(polarisMedia, 'if_not_gated_logged_out') || polarisMedia;
+        const username = text(media, 'user', 'username');
+        const author = { name: text(media, 'user', 'full_name') || username, username };
+        const caption = text(media, 'caption', 'text') || '';
+        const likes = count(media, 'like_count'),
+          comments = count(media, 'comment_count');
         const stats =
-          typeof media.like_count === 'number' || typeof media.comment_count === 'number'
-            ? {
-                likes: typeof media.like_count === 'number' ? media.like_count : undefined,
-                comments: typeof media.comment_count === 'number' ? media.comment_count : undefined,
-              }
-            : undefined;
-        const items = [];
-
-        if (Array.isArray(media.carousel_media) && media.carousel_media.length > 0) {
-          for (const item of media.carousel_media) {
-            const videoUrl = item.video_url || item.video_versions?.[0]?.url;
-            if (videoUrl) {
-              items.push({
-                type: 'video',
-                url: videoUrl,
-                thumbnailUrl: item.display_uri || item.image_versions2?.candidates?.[0]?.url,
-              });
-            } else {
-              const imgUrl = item.image_versions2?.candidates?.[0]?.url || item.display_uri;
-              if (imgUrl) {
-                items.push({
-                  type: 'photo',
-                  url: imgUrl,
-                });
-              }
-            }
-          }
-        } else if (media.video_url || media.video_versions?.[0]?.url) {
-          const videoUrl = media.video_url || media.video_versions?.[0]?.url;
-          if (videoUrl) {
-            items.push({
-              type: 'video',
-              url: videoUrl,
-              thumbnailUrl: media.display_uri || media.image_versions2?.candidates?.[0]?.url,
-            });
-          }
-        } else {
-          const imgUrl = media.image_versions2?.candidates?.[0]?.url || media.display_uri;
-          if (imgUrl) {
-            items.push({
-              type: 'photo',
-              url: imgUrl,
-            });
-          }
+          likes !== undefined || comments !== undefined ? { likes, comments } : undefined;
+        const items: MediaItem[] = [];
+        const carousel = list(media, 'carousel_media');
+        for (const item of carousel.length ? carousel : [media]) {
+          const video = text(item, 'video_url') || text(item, 'video_versions', 0, 'url');
+          const candidate = text(item, 'image_versions2', 'candidates', 0, 'url'),
+            display = text(item, 'display_uri');
+          const photo = candidate || display;
+          if (video) items.push({ type: 'video', url: video, thumbnailUrl: display || candidate });
+          else if (photo) items.push({ type: 'photo', url: photo });
         }
-
         if (items.length > 0) {
           return {
             platform: 'instagram',
@@ -218,7 +186,7 @@ async function extractViaSSR(shortcode) {
 /**
  * Method 2: SnapSave Engine (Battle-tested in DeltaBox/PagerApi)
  */
-async function extractViaSnapSave(rawUrl, shortcode) {
+async function extractViaSnapSave(rawUrl: string, shortcode: string) {
   try {
     const postUrl = `https://www.instagram.com/p/${shortcode}/`;
     const body = new URLSearchParams({ url: rawUrl || postUrl });
@@ -253,7 +221,7 @@ async function extractViaSnapSave(rawUrl, shortcode) {
     );
 
     const blocks = decodedHtml.split(/<div class=\\?"download-items\\?">/);
-    const items = [];
+    const items: MediaItem[] = [];
 
     if (blocks.length > 1) {
       for (let i = 1; i < blocks.length; i++) {
@@ -329,7 +297,7 @@ async function extractViaSnapSave(rawUrl, shortcode) {
 /**
  * Method 3: OpenGraph Crawler Meta (Facebook crawler fallback)
  */
-async function extractViaOG(shortcode) {
+async function extractViaOG(shortcode: string) {
   try {
     const url = `https://www.instagram.com/p/${shortcode}/`;
     const res = await fetch(url, {
@@ -351,7 +319,7 @@ async function extractViaOG(shortcode) {
     const ogDesc = html.match(/property=["']og:description["']\s+content=["']([^"']+)["']/i);
 
     if (ogVideo?.[1] || ogImage?.[1]) {
-      const items = [];
+      const items: MediaItem[] = [];
       if (ogVideo?.[1]) {
         items.push({
           type: 'video',
@@ -423,7 +391,7 @@ async function extractViaOG(shortcode) {
 /**
  * Method 4: Guest GraphQL API
  */
-async function extractViaGQL(shortcode) {
+async function extractViaGQL(shortcode: string) {
   try {
     const csrfToken = randomAlphaNumeric(32);
     const deviceId = randomAlphaNumeric(24);
@@ -463,7 +431,8 @@ async function extractViaGQL(shortcode) {
 
     if (!res.ok) return null;
     const json = await res.json();
-    const media = json?.data?.xdt_shortcode_media || json?.data?.shortcode_media;
+    const media =
+      field(json, 'data', 'xdt_shortcode_media') || field(json, 'data', 'shortcode_media');
     if (!media) return null;
 
     return parseShortcodeMedia(shortcode, media);
@@ -475,7 +444,9 @@ async function extractViaGQL(shortcode) {
 /**
  * Method 5: Embed Page Scraping
  */
-async function extractViaEmbed(shortcode) {
+async function extractViaEmbed(
+  shortcode: string,
+): Promise<{ platform: string; id: string; items: MediaItem[] } | null> {
   try {
     const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/`;
     const res = await fetch(embedUrl, {
@@ -492,8 +463,9 @@ async function extractViaEmbed(shortcode) {
     const displayMatch = html.match(/"display_url":"([^"]+)"/);
 
     if (videoMatch?.[1]) {
-      const videoUrl = JSON.parse(`"${videoMatch[1]}"`);
-      const thumbnailUrl = displayMatch?.[1] ? JSON.parse(`"${displayMatch[1]}"`) : undefined;
+      const videoUrl = text(JSON.parse(`"${videoMatch[1]}"`));
+      if (!videoUrl) return null;
+      const thumbnailUrl = displayMatch?.[1] ? text(JSON.parse(`"${displayMatch[1]}"`)) : undefined;
 
       return {
         platform: 'instagram',
@@ -509,7 +481,8 @@ async function extractViaEmbed(shortcode) {
     }
 
     if (displayMatch?.[1]) {
-      const displayUrl = JSON.parse(`"${displayMatch[1]}"`);
+      const displayUrl = text(JSON.parse(`"${displayMatch[1]}"`));
+      if (!displayUrl) return null;
       return {
         platform: 'instagram',
         id: shortcode,
@@ -528,53 +501,30 @@ async function extractViaEmbed(shortcode) {
   }
 }
 
-function parseShortcodeMedia(shortcode, media) {
-  const items = [];
-  const caption = media.edge_media_to_caption?.edges?.[0]?.node?.text || media.caption || '';
-
+function parseShortcodeMedia(shortcode: string, media: unknown) {
+  const items: MediaItem[] = [];
+  const caption =
+    text(media, 'edge_media_to_caption', 'edges', 0, 'node', 'text') ||
+    text(media, 'caption') ||
+    '';
   const author = {
-    name: media.owner?.full_name,
-    username: media.owner?.username,
+    name: text(media, 'owner', 'full_name'),
+    username: text(media, 'owner', 'username'),
   };
-
   const likes =
-    media.edge_media_preview_like?.count ??
-    media.edge_liked_by?.count ??
-    (typeof media.like_count === 'number' ? media.like_count : undefined);
-  const comments =
-    media.edge_media_to_comment?.count ??
-    (typeof media.comment_count === 'number' ? media.comment_count : undefined);
+    count(media, 'edge_media_preview_like', 'count') ??
+    count(media, 'edge_liked_by', 'count') ??
+    count(media, 'like_count');
+  const comments = count(media, 'edge_media_to_comment', 'count') ?? count(media, 'comment_count');
   const stats = likes !== undefined || comments !== undefined ? { likes, comments } : undefined;
-
-  if (media.edge_sidecar_to_children?.edges && media.edge_sidecar_to_children.edges.length > 0) {
-    for (const edge of media.edge_sidecar_to_children.edges) {
-      const node = edge.node;
-      if (node.is_video && node.video_url) {
-        items.push({
-          type: 'video',
-          url: node.video_url,
-          thumbnailUrl: node.display_url,
-        });
-      } else if (node.display_url) {
-        items.push({
-          type: 'photo',
-          url: node.display_url,
-        });
-      }
-    }
-  } else if (media.is_video && media.video_url) {
-    items.push({
-      type: 'video',
-      url: media.video_url,
-      thumbnailUrl: media.display_url,
-    });
-  } else if (media.display_url) {
-    items.push({
-      type: 'photo',
-      url: media.display_url,
-    });
+  const children = list(media, 'edge_sidecar_to_children', 'edges');
+  for (const node of children.length ? children.map((edge) => field(edge, 'node')) : [media]) {
+    const video = text(node, 'video_url'),
+      photo = text(node, 'display_url');
+    if (field(node, 'is_video') && video)
+      items.push({ type: 'video', url: video, thumbnailUrl: photo });
+    else if (photo) items.push({ type: 'photo', url: photo });
   }
-
   return {
     platform: 'instagram',
     id: shortcode,
@@ -589,7 +539,7 @@ function parseShortcodeMedia(shortcode, media) {
  * Main Instagram extractor:
  * Chains SSR (Googlebot) -> SnapSave Engine -> OpenGraph -> Guest GQL -> Embed
  */
-export async function extractInstagram(inputUrl) {
+export async function extractInstagram(inputUrl: string) {
   let url = inputUrl;
   if (INSTAGRAM_SHARE_REGEX.test(url)) {
     url = await resolveInstagramShareUrl(url);
@@ -599,7 +549,15 @@ export async function extractInstagram(inputUrl) {
   if (!match?.groups?.id) return null;
   const shortcode = match.groups.id;
 
-  let result = null;
+  let result: {
+    platform: string;
+    id: string;
+    items: MediaItem[];
+    caption?: string;
+    author?: { name?: string; username?: string };
+    stats?: { likes?: number; comments?: number };
+  } | null = null;
+  let ogAttempted = false;
 
   const ssrResult = await extractViaSSR(shortcode);
   if (ssrResult && ssrResult.items.length > 0) {
@@ -614,6 +572,7 @@ export async function extractInstagram(inputUrl) {
   }
 
   if (!result) {
+    ogAttempted = true;
     const ogResult = await extractViaOG(shortcode);
     if (ogResult && ogResult.items.length > 0) {
       result = ogResult;
@@ -637,7 +596,7 @@ export async function extractInstagram(inputUrl) {
   if (!result) return null;
 
   // Enrich missing metadata (caption, author, stats) via OpenGraph if needed
-  if (!result.caption || !result.author?.username || !result.stats) {
+  if (!ogAttempted && (!result.caption || !result.author?.username || !result.stats)) {
     try {
       const ogMeta = await extractViaOG(shortcode);
       if (ogMeta) {

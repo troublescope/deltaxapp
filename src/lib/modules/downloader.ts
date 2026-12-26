@@ -1,3 +1,4 @@
+import { isRecord as record } from '../core/json.js';
 import type { BotContext } from '../router.js';
 import type { MediaItem } from '../utils/media.js';
 import { InlineKeyboard } from '../core/telegram.js';
@@ -25,9 +26,6 @@ interface Download {
   author?: { username?: string; name?: string };
   isLiveStream?: boolean;
   stats?: Partial<Record<'views' | 'likes' | 'comments' | 'shares', number>>;
-}
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
 }
 function readDownload(value: unknown): Download | null {
   if (!record(value) || !Array.isArray(value.items)) return null;
@@ -82,7 +80,7 @@ export class DownloaderModule extends BaseModule {
           ctx.input,
           ctx.replyMsg,
           ctx.prefix,
-          ctx.msg?.entities,
+          ctx.msg?.entities ?? ctx.msg?.caption_entities,
         );
         if (!target) {
           const command = `${escapeHtml(ctx.prefix)}dl`;

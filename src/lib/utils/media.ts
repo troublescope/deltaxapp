@@ -11,6 +11,8 @@ export interface MediaItem {
   type: 'photo' | 'video';
   url: string;
   thumbnailUrl?: string;
+  width?: number;
+  height?: number;
 }
 export function chunkMediaItems<T>(items: T[], size = 10) {
   const chunks = [];

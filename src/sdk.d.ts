@@ -22,7 +22,13 @@ declare module 'sdk' {
   };
   export function fetch(
     url: string,
-    options?: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array },
+    options?: {
+      redirect?: 'follow' | 'error';
+      signal?: AbortSignal;
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string | Uint8Array;
+    },
   ): Promise<{
     status: number;
     statusText: string;

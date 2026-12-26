@@ -1,3 +1,4 @@
+import { text } from '../core/json.js';
 import { fetch, publicUrl } from '../core/http.js';
 import { InlineKeyboard } from '../core/telegram.js';
 import { BaseModule, PrefixService } from '../core/index.js';
@@ -14,23 +15,8 @@ async function resolveScreenshotUrl(targetUrl: string) {
     );
     if (res.ok) {
       const data = await res.json();
-      if (
-        data &&
-        typeof data === 'object' &&
-        'status' in data &&
-        data.status === 'success' &&
-        'data' in data &&
-        data.data &&
-        typeof data.data === 'object' &&
-        'screenshot' in data.data &&
-        data.data.screenshot &&
-        typeof data.data.screenshot === 'object' &&
-        'url' in data.data.screenshot &&
-        typeof data.data.screenshot.url === 'string' &&
-        data.data.screenshot.url
-      ) {
-        return data.data.screenshot.url;
-      }
+      const screenshot = text(data, 'data', 'screenshot', 'url');
+      if (text(data, 'status') === 'success' && screenshot) return publicUrl(screenshot);
     }
   } catch (err) {
     logger.warn({ err, targetUrl }, 'microlink api screenshot resolution failed');
@@ -54,7 +40,12 @@ export class WebModule extends BaseModule {
     this.command(
       ['ss', 'web'],
       async (ctx) => {
-        const parsed = extractTargetUrl(ctx.input, ctx.replyMsg, ctx.prefix, ctx.msg?.entities);
+        const parsed = extractTargetUrl(
+          ctx.input,
+          ctx.replyMsg,
+          ctx.prefix,
+          ctx.msg?.entities ?? ctx.msg?.caption_entities,
+        );
         if (!parsed) {
           const command = escapeHtml(`${ctx.prefix}ss`);
           const username = escapeHtml(ctx.me?.username || 'deltaxapp');

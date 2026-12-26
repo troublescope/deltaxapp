@@ -10,7 +10,7 @@ export * from './payload.js';
 /**
  * Detect supported social media URLs from message text
  */
-export function findSupportedUrl(text) {
+export function findSupportedUrl(text: string) {
   if (!text) return null;
 
   // Instagram
@@ -38,7 +38,7 @@ export function findSupportedUrl(text) {
 /**
  * Universal media extraction routing
  */
-export async function extractMedia(url) {
+export async function extractMedia(url: string) {
   const detected = findSupportedUrl(url);
   if (!detected) return null;
 
