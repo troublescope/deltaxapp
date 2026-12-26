@@ -1,3 +1,4 @@
+import { text } from '../lib/core/json.js';
 import { api, cache, kv, db } from 'sdk';
 import { sql } from 'sdk/db';
 import { registry, parseCommand } from '../lib/router.js';
@@ -10,7 +11,7 @@ import { gzipSync, gunzipSync } from '../lib/vendor/fflate.js';
 // Read-only bot checks plus temporary storage probes; sends no chat messages.
 export default async function () {
   const me = await api.getMe();
-  const checks = {};
+  const checks: Record<string, boolean | string> = {};
   const modules = registry();
   checks.modules =
     modules.length === (DUMP_ENABLED ? 7 : 6) &&
@@ -57,14 +58,14 @@ export default async function () {
       'https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=en-US',
     );
     const data = await response.json();
-    checks.bing = response.ok && Boolean(data.images?.[0]?.urlbase);
+    checks.bing = response.ok && Boolean(text(data, 'images', 0, 'urlbase'));
     const binary = await fetch(
       'https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=en-US',
     );
     checks.bodyBytes = (await binary.arrayBuffer()).byteLength > 0;
   } catch (error) {
     checks.bing = false;
-    checks.bingError = error.message;
+    checks.bingError = error instanceof Error ? error.message : String(error);
   }
   return {
     bot: me.username,

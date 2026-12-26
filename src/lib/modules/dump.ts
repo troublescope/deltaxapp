@@ -21,21 +21,25 @@ import {
 import { formatPartitionSize, renderDumpCaption } from '../utils/dump_caption.js';
 import { fetch } from '../core/http.js';
 
+import type { BotContext } from '../router.js';
+import type { Manifest, Partition } from '../utils/extractors/payload.js';
+import type { DumpSession } from '../core/environment.js';
+import { isRecord } from '../core/json.js';
 export const DUMP_GRID_COLS = 2;
 export const DUMP_GRID_ROWS = 4;
 export const DUMP_PAGE_SIZE = DUMP_GRID_COLS * DUMP_GRID_ROWS; // 8 items per page
 const SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const SESSION_EXPIRED = 'This menu expired. Run the dump command again';
 
-function partitionCount(count) {
+function partitionCount(count: number) {
   return `${count} ${count === 1 ? 'partition' : 'partitions'}`;
 }
 
-function renderDumpFailure(message, detail) {
+function renderDumpFailure(message: string, detail: string) {
   return `${statusLine('fail', message)}\n<code>${escapeHtml(detail)}</code>`;
 }
 
-function renderDumpDelivery(count, botUsername) {
+function renderDumpDelivery(count: number, botUsername: string) {
   if (!count) return statusLine('fail', 'No partitions were sent');
   return (
     statusLine('ok', `Sent ${partitionCount(count)} to`) +
@@ -46,12 +50,12 @@ function renderDumpDelivery(count, botUsername) {
 /**
  * Parses `/dump` arguments flexibly: URL can appear anywhere in input or in replied text.
  */
-export function parseDumpArgs(input, replyText) {
+export function parseDumpArgs(input: string, replyText?: string) {
   const tokens = input.trim().split(/\s+/).filter(Boolean);
 
   let url = null;
   let listOnly = false;
-  const partitions = [];
+  const partitions: string[] = [];
 
   for (const tok of tokens) {
     if (!url && /^https?:\/\/\S+$/i.test(tok)) {
@@ -85,7 +89,7 @@ export function parseDumpArgs(input, replyText) {
 /**
  * Builds a 2-column paginated InlineKeyboard of downloadable partitions + quick presets.
  */
-export function buildDumpKeyboard(sid, partitions, page = 1, isGuest = false) {
+export function buildDumpKeyboard(sid: string, partitions: Partition[], page = 1, isGuest = false) {
   const keyboard = new InlineKeyboard();
   const safeParts = partitions.filter((p) => p.size <= MAX_PARTITION_RAW_BYTES);
 
@@ -130,7 +134,13 @@ export function buildDumpKeyboard(sid, partitions, page = 1, isGuest = false) {
 /**
  * Renders the interactive OTA partition menu message and keyboard.
  */
-export function renderDumpMenu(sid, manifest, page = 1, prefix = '/', isGuest = false) {
+export function renderDumpMenu(
+  sid: string,
+  manifest: Manifest,
+  page = 1,
+  prefix = '/',
+  isGuest = false,
+) {
   const safeParts = manifest.partitions.filter((p) => p.size <= MAX_PARTITION_RAW_BYTES);
   const blockedParts = manifest.partitions.filter((p) => p.size > MAX_PARTITION_RAW_BYTES);
   const archiveName = manifest.url.split('/').pop()?.split('?')[0] || 'ota.zip';
@@ -171,16 +181,16 @@ export class DumpModule extends BaseModule {
   description = 'Extracts partition images from Android OTA archives';
   version = '1.0.0';
 
-  memorySessions = new Map();
+  memorySessions = new Map<string, DumpSession>();
 
-  async saveSession(ctx, session) {
+  async saveSession(ctx: BotContext, session: DumpSession) {
     this.memorySessions.set(session.id, session);
     if (ctx.db) {
       await ctx.db.collection('dump_sessions').set(session.id, session);
     }
   }
 
-  async getSession(ctx, sid) {
+  async getSession(ctx: BotContext, sid: string) {
     const mem = this.memorySessions.get(sid);
     if (mem && Date.now() - mem.createdAt < SESSION_TTL_MS) {
       return mem;
@@ -198,7 +208,13 @@ export class DumpModule extends BaseModule {
     return null;
   }
 
-  async sendExtractedPartition(ctx, manifest, partition, chatId, replyToMessageId) {
+  async sendExtractedPartition(
+    ctx: BotContext,
+    manifest: Manifest,
+    partition: Partition,
+    chatId: number,
+    replyToMessageId?: number,
+  ) {
     if (partition.size > MAX_PARTITION_RAW_BYTES) {
       await ctx.api.sendMessage(
         chatId,
@@ -245,7 +261,7 @@ export class DumpModule extends BaseModule {
           'Dump API delivery could not be confirmed. Check the chat before trying again.',
         );
       }
-      if (!response.ok || result?.ok !== true) {
+      if (!response.ok || !isRecord(result) || result.ok !== true) {
         const status = response.status;
         if (status === 401 || status === 403)
           throw new Error('The dump API rejected its credentials. Contact the bot owner.');
@@ -254,7 +270,9 @@ export class DumpModule extends BaseModule {
         );
       }
       if (
-        result.verification?.verified !== true ||
+        !isRecord(result.verification) ||
+        result.verification.verified !== true ||
+        typeof result.messageId !== 'number' ||
         result.verification.hash !== partition.hash ||
         typeof result.fileId !== 'string' ||
         !result.fileId ||
@@ -299,7 +317,7 @@ export class DumpModule extends BaseModule {
     };
   }
 
-  async trySendGuestDirect(ctx, manifest, part, dmChatId) {
+  async trySendGuestDirect(ctx: BotContext, manifest: Manifest, part: Partition, dmChatId: number) {
     let uploaded;
     try {
       uploaded = await this.sendExtractedPartition(ctx, manifest, part, dmChatId);
@@ -376,7 +394,10 @@ export class DumpModule extends BaseModule {
 
         if (parsed.listOnly) {
           const { text, keyboard } = renderDumpMenu(sid, manifest, 1, ctx.prefix, isGuest);
-          const statusId = statusMsg?.message_id;
+          const statusId =
+            isRecord(statusMsg) && typeof statusMsg.message_id === 'number'
+              ? statusMsg.message_id
+              : undefined;
           if (chatId && statusId && !isGuest) {
             await ctx.api
               .editMessageText(chatId, statusId, text, {
@@ -491,7 +512,7 @@ export class DumpModule extends BaseModule {
           return;
         }
 
-        const prefix = await PrefixService.getGuestPrefix(ctx.env);
+        const prefix = await PrefixService.getGuestPrefix();
         const { text, keyboard } = renderDumpMenu(sid, manifest, 1, prefix, true);
         await ctx.answerGuestQuery({
           type: 'article',
@@ -519,17 +540,6 @@ export class DumpModule extends BaseModule {
       }
     });
 
-    // Answer callback queries concurrently
-    this.callbackQuery(/^dump:(?!noop)/).fork(async (ctx) => {
-      await ctx.answerCallbackQuery().catch(() => {});
-    });
-
-    this.callbackQuery(/^dump:noop:(\d+):(\d+)$/).fork(async (ctx) => {
-      const match = ctx.callbackQuery?.data?.match(/^dump:noop:(\d+):(\d+)$/);
-      const text = match ? `Page ${match[1]} of ${match[2]}` : 'Current page';
-      await ctx.answerCallbackQuery({ text }).catch(() => {});
-    });
-
     this.callbackQuery(/^dump:page:([^:]+):(\d+)$/, async (ctx) => {
       const match = ctx.callbackQuery?.data?.match(/^dump:page:([^:]+):(\d+)$/);
       if (!match) return;
@@ -542,8 +552,8 @@ export class DumpModule extends BaseModule {
 
       const isGuest = Boolean(ctx.callbackQuery?.inline_message_id || isGuestMode(ctx));
       const prefix = isGuest
-        ? await PrefixService.getGuestPrefix(ctx.env)
-        : await PrefixService.getBotPrefix(ctx.env);
+        ? await PrefixService.getGuestPrefix()
+        : await PrefixService.getBotPrefix();
       const { text, keyboard } = renderDumpMenu(
         sid,
         session.manifest,

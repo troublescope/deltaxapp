@@ -41,6 +41,19 @@ declare module 'sdk' {
   }>;
 }
 declare module 'sdk/db' {
+  interface Column<T> {
+    primaryKey(): Column<T>;
+    notNull(): Column<T>;
+    readonly data: T;
+  }
+  export function text(name: string): Column<string>;
+  export function integer(name: string): Column<number>;
+  export function index(name: string): { on(...columns: Column<unknown>[]): object };
+  export function table<T extends Record<string, Column<unknown>>>(
+    name: string,
+    columns: T,
+    indexes: (columns: T) => Record<string, object>,
+  ): T;
   export interface Query {
     readonly sql: string;
   }

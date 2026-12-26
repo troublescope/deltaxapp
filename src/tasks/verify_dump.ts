@@ -1,3 +1,4 @@
+import { list, field } from '../lib/core/json.js';
 import { api } from 'sdk';
 import { environment } from '../lib/core/environment.js';
 import { fetch } from '../lib/core/http.js';
@@ -17,11 +18,11 @@ export default async function () {
     body: '{}',
   });
   const checks = {
-    authenticated: response.ok && health.ok === true,
-    version: health.version === 2,
-    sameBot: health.botId === me.id,
+    authenticated: response.ok && field(health, 'ok') === true,
+    version: field(health, 'version') === 2,
+    sameBot: field(health, 'botId') === me.id,
     capabilities: ['sha256', 'dst_extents', 'zstd'].every((name) =>
-      health.capabilities?.includes(name),
+      list(health, 'capabilities').includes(name),
     ),
     invalidRequestRejected: invalid.status === 400,
   };

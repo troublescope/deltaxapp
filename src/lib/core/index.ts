@@ -24,13 +24,9 @@ export class BaseModule {
     this.listeners.push({ filter, handler });
     return this;
   }
-  callbackQuery(trigger: string | RegExp, handler?: Handler) {
-    if (handler) {
-      this.callbacks.push({ trigger, handler });
-      return this;
-    }
-    // Acknowledge upstream fork branches in the central callback handler.
-    return { fork() {} };
+  callbackQuery(trigger: string | RegExp, handler: Handler) {
+    this.callbacks.push({ trigger, handler });
+    return this;
   }
 }
 export class PrefixService {
@@ -42,9 +38,6 @@ export class PrefixService {
     return this.getBotPrefix();
   }
   static async setBotPrefix(_env: unknown, prefix: string) {
-    await kv.set('settings:prefix', prefix);
-  }
-  static async setGuestPrefix(_env: unknown, prefix: string) {
     await kv.set('settings:prefix', prefix);
   }
 }

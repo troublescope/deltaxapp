@@ -1,3 +1,4 @@
+import { text } from '../core/json.js';
 const LOG_LEVELS = {
   debug: 10,
   info: 20,
@@ -5,12 +6,15 @@ const LOG_LEVELS = {
   error: 40,
 };
 
+type Level = keyof typeof LOG_LEVELS;
+type Meta = Record<string, unknown>;
+function level(value: string | undefined): Level {
+  return value === 'debug' || value === 'warn' || value === 'error' ? value : 'info';
+}
 const currentLevelNum =
-  LOG_LEVELS[
-    (typeof process !== 'undefined' ? process.env?.LOG_LEVEL?.toLowerCase() : undefined) || 'info'
-  ] ?? LOG_LEVELS.info;
+  LOG_LEVELS[level(text(globalThis, 'process', 'env', 'LOG_LEVEL')?.toLowerCase())];
 
-function serializeError(err) {
+function serializeError(err: unknown) {
   if (err instanceof Error) {
     return {
       message: err.message,
@@ -21,8 +25,8 @@ function serializeError(err) {
   return err;
 }
 
-function createLogger(bindings = {}) {
-  const log = (level, metaOrMsg, msg) => {
+function createLogger(bindings: Meta = {}) {
+  const log = (level: Level, metaOrMsg: Meta | string, msg?: string) => {
     if (LOG_LEVELS[level] < currentLevelNum) return;
 
     const isMsgFirst = typeof metaOrMsg === 'string';
@@ -52,11 +56,11 @@ function createLogger(bindings = {}) {
   };
 
   return {
-    debug: (metaOrMsg, msg) => log('debug', metaOrMsg, msg),
-    info: (metaOrMsg, msg) => log('info', metaOrMsg, msg),
-    warn: (metaOrMsg, msg) => log('warn', metaOrMsg, msg),
-    error: (metaOrMsg, msg) => log('error', metaOrMsg, msg),
-    child: (childBindings) => createLogger({ ...bindings, ...childBindings }),
+    debug: (metaOrMsg: Meta | string, msg?: string) => log('debug', metaOrMsg, msg),
+    info: (metaOrMsg: Meta | string, msg?: string) => log('info', metaOrMsg, msg),
+    warn: (metaOrMsg: Meta | string, msg?: string) => log('warn', metaOrMsg, msg),
+    error: (metaOrMsg: Meta | string, msg?: string) => log('error', metaOrMsg, msg),
+    child: (childBindings: Meta) => createLogger({ ...bindings, ...childBindings }),
   };
 }
 
