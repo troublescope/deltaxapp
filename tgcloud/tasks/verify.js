@@ -1,6 +1,7 @@
 import { api, cache, kv, db } from 'sdk';
 import { sql } from 'sdk/db';
 import { registry, parseCommand } from '../lib/router.js';
+import { DUMP_ENABLED } from '../lib/modules/index.js';
 import { renderHelpMainMenu } from '../lib/modules/help.js';
 import { fetch } from '../lib/core/http.js';
 import { URL, URLSearchParams, decodeBase64 } from '../lib/core/url.js';
@@ -11,7 +12,10 @@ export default async function () {
   const me = await api.getMe();
   const checks = {};
   const modules = registry();
-  checks.modules = modules.length === 7 && modules.every((module) => module.commands.length > 0);
+  checks.modules =
+    modules.length === (DUMP_ENABLED ? 7 : 6) &&
+    modules.every((module) => module.commands.length > 0);
+  checks.dumpRegistration = modules.some((module) => module.id === 'dump') === DUMP_ENABLED;
   checks.url = new URL('https://example.com/a?token=a%2Bb').searchParams.get('token') === 'a+b';
   checks.forms = new URLSearchParams({ url: 'a b' }).toString() === 'url=a+b';
   checks.base64 = decodeBase64('aGVsbG8=') === 'hello';
@@ -21,7 +25,10 @@ export default async function () {
     modules.map((module) => ({ id: module.id, name: module.name })),
     1,
   );
-  checks.help = help.text.includes('/dump') && help.keyboard.toJSON().inline_keyboard.length > 0;
+  checks.help =
+    help.text.includes('/dl') &&
+    help.text.includes('/dump') === DUMP_ENABLED &&
+    help.keyboard.toJSON().inline_keyboard.length > 0;
   const bytes = new Uint8Array([1, 2, 3, 3, 3]);
   checks.compression = Array.from(gunzipSync(gzipSync(bytes))).join(',') === '1,2,3,3,3';
   const probeKey = `verify:${Date.now()}`;

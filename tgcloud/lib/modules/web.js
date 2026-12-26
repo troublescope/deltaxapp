@@ -48,8 +48,8 @@ export class WebModule extends BaseModule {
             `<b>Web screenshot</b>\n` +
             `<code>${command} &lt;url&gt;</code>\n\n` +
             `<blockquote expandable>` +
-            `• To mention the bot: <code>@${username} ${command} &lt;url&gt;</code>\n` +
-            `• To use a link from another message: reply with <code>${command}</code>\n\n` +
+            `In groups: <code>@${username} ${command} &lt;url&gt;</code>\n` +
+            `From a reply: <code>${command}</code>\n\n` +
             `Example: <code>${command} example.com</code>` +
             `</blockquote>`;
 
@@ -147,12 +147,13 @@ export class WebModule extends BaseModule {
     this.command(
       ['setprefix'],
       async (ctx) => {
+        const command = escapeHtml(`${ctx.prefix}setprefix`);
         const newPrefix = ctx.args[0];
         if (!newPrefix) {
           await ctx.respond(
             `<b>Command prefix</b>\n` +
               `Current prefix: <code>${escapeHtml(ctx.prefix)}</code>\n\n` +
-              `To change it: <code>${escapeHtml(ctx.prefix)}setprefix !</code>`,
+              `To change it: <code>${command} !</code>`,
           );
           return;
         }
@@ -167,11 +168,12 @@ export class WebModule extends BaseModule {
 
         const prefix = escapeHtml(newPrefix);
         const username = escapeHtml(ctx.me?.username || 'deltaxapp');
+        const nextCommand = escapeHtml(`${newPrefix}ss`);
         await ctx.respond(
           statusLine('ok', 'Prefix updated to') +
             ` <code>${prefix}</code>\n\n` +
-            `• Direct and group chats: <code>${prefix}ss &lt;url&gt;</code>\n` +
-            `• With a mention: <code>@${username} ${prefix}ss &lt;url&gt;</code>`,
+            `Direct and group chats: <code>${nextCommand} &lt;url&gt;</code>\n` +
+            `With a mention: <code>@${username} ${nextCommand} &lt;url&gt;</code>`,
         );
       },
       {

@@ -1,9 +1,10 @@
 import { api, cache, tasks } from 'sdk';
-import { AUTO_MODULES } from './modules/index.js';
+import { AUTO_MODULES, DUMP_ENABLED } from './modules/index.js';
 import { PrefixService } from './core/index.js';
 import { telegram, markup } from './core/telegram.js';
 import { environment, documents } from './core/environment.js';
 import { escapeHtml } from './html.js';
+import { statusLine } from './utils/telegram.js';
 import { findSupportedUrl } from './utils/extractors/index.js';
 import { startText } from './modules/start.js';
 
@@ -203,7 +204,7 @@ export async function handleMessage(kind, message, platformContext = {}, { queue
         return;
       }
       if (command.ownerOnly && !ctx.isOwner) {
-        await ctx.respond('Only the bot owner can change this setting.');
+        await ctx.respond(statusLine('warn', 'Only the bot owner can change this setting'));
         return;
       }
       ctx.input = parsed.input;
@@ -229,7 +230,7 @@ export async function handleMessage(kind, message, platformContext = {}, { queue
         for (const listener of module.listeners) {
           if (listener.filter === 'guest_message:text') await listener.handler(ctx);
         }
-      if (!detected && !/https?:\/\/\S+\.zip(?:\?\S*)?/i.test(text)) {
+      if (!detected && (!DUMP_ENABLED || !/https?:\/\/\S+\.zip(?:\?\S*)?/i.test(text))) {
         const unprefixed = modules
           .flatMap((module) => module.commands)
           .find((command) => parsed.text.toLowerCase().split(/\s/)[0] === command.command);
@@ -257,7 +258,9 @@ export async function handleMessage(kind, message, platformContext = {}, { queue
     }
   } catch (error) {
     console.error('Message handling failed', { kind, message: error.description || error.message });
-    await ctx.respond('That request failed. Please try again.').catch(() => {});
+    await ctx
+      .respond(`${statusLine('fail', 'That request failed')}\nPlease try again`)
+      .catch(() => {});
   } finally {
     await ctx.flush();
   }
@@ -267,6 +270,10 @@ export async function handleCallback(query, platformContext = {}) {
   const { ctx, modules } = await context('callback_query', query, platformContext);
   const data = query.data || '';
   try {
+    if (!DUMP_ENABLED && data.startsWith('dump:')) {
+      await ctx.answerCallbackQuery({ text: 'OTA extraction is disabled' });
+      return;
+    }
     await ctx.answerCallbackQuery().catch(() => {});
     if (/^dump:get:/.test(data)) {
       const match = data.match(/^dump:get:([a-z0-9]+):([a-z0-9_]+)$/i);
@@ -294,7 +301,7 @@ export async function handleCallback(query, platformContext = {}) {
     if (!String(error.description || error.message).includes('message is not modified')) {
       console.error('Callback failed', { message: error.description || error.message });
       await ctx
-        .answerCallbackQuery({ text: 'This action failed. Please try again.', show_alert: true })
+        .answerCallbackQuery({ text: 'That request failed. Please try again.', show_alert: true })
         .catch(() => {});
     }
   } finally {
@@ -303,13 +310,14 @@ export async function handleCallback(query, platformContext = {}) {
 }
 
 export async function extractPartition(input) {
+  if (!DUMP_ENABLED) return;
   const { ctx, modules } = await context('message', {
     chat: { id: input.chatId, type: 'private' },
     from: { id: input.chatId },
   });
   const session = await documents.collection('dump_sessions').get(input.sessionId);
   if (!session) {
-    await ctx.respond('This menu expired. Run the dump command again.');
+    await ctx.respond(`${statusLine('fail', 'This menu expired')}\nRun the dump command again`);
     return;
   }
   const partition = session.manifest.partitions.find(
@@ -323,7 +331,7 @@ export async function extractPartition(input) {
   } catch (error) {
     console.error('Partition extraction failed', { message: error.message });
     await ctx.respond(
-      `Could not extract <code>${escapeHtml(input.partition)}</code>: ${escapeHtml(error.message)}`,
+      `${statusLine('fail', `Could not extract ${input.partition}`)}\n<code>${escapeHtml(error.message)}</code>`,
     );
   }
 }

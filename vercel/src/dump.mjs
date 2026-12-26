@@ -144,10 +144,12 @@ export async function handleDump(
     if (bytes.length > TELEGRAM_RAW_LIMIT_BYTES)
       throw new Error('The compressed image exceeds the Telegram upload limit.');
     const archiveName = url.split('/').pop()?.split('?')[0] || 'ota.zip';
-    const caption =
-      renderDumpCaption(fileName, archiveName, partition, useGzip ? bytes.length : undefined) +
-      `\nSHA-256: <code>${partition.verification.hash}</code> (verified)` +
-      `\nDownloaded: <code>${partition.verification.downloadedBytes} bytes</code>`;
+    const caption = renderDumpCaption(
+      fileName,
+      archiveName,
+      partition,
+      useGzip ? bytes.length : undefined,
+    );
     const form = new FormData();
     form.set('chat_id', String(chatId));
     form.set('caption', caption);

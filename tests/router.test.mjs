@@ -12,18 +12,19 @@ const message = (text) => ({
   text,
 });
 beforeEach(reset);
-test('seven modules, no AI commands', () => {
-  assert.equal(registry().length, 7);
+test('six active modules, no AI commands', () => {
+  assert.equal(registry().length, 6);
   assert.ok(
     !registry()
       .flatMap((m) => m.commands)
       .some((c) => c.command === 'ai'),
   );
 });
-test('start escapes user names and provides usable keyboard', async () => {
+test('start leads with the product and provides usable keyboard', async () => {
   await handleMessage('message', message('/start'));
   const sent = calls.find((c) => c.method === 'sendMessage');
-  assert.match(sent.params.text, /&lt;Alice&gt;/);
+  assert.match(sent.params.text, /^<b>Delta<\/b>/);
+  assert.match(sent.params.text, /<code>\/help<\/code>/);
   assert.equal(sent.params.reply_markup.inline_keyboard[0][0].callback_data, 'help:main');
 });
 test('help aliases and callback navigation', async () => {
@@ -54,9 +55,28 @@ test('ignores commands addressed to another bot', () => {
   assert.equal(parseCommand('/help@otherbot', '/', 'deltatestbot').ignored, true);
   assert.equal(parseCommand('@deltatestbot /ping', '/', 'deltatestbot').command, 'ping');
 });
-test('OTA commands queue background work', async () => {
-  await handleMessage('message', message('/dump https://example.com/ota.zip'));
-  assert.equal(calls.find((c) => c.method === 'enqueue').name, 'process_message');
+test('disabled OTA commands and old buttons cannot queue extraction', async () => {
+  for (const command of ['/dump', '/ota', '/payload']) {
+    await handleMessage('message', message(`${command} https://example.com/ota.zip`));
+    assert.match(calls.at(-1).params.text, /Unknown command/);
+  }
+  await handleCallback({
+    id: 'old',
+    from: { id: 10 },
+    message: message(''),
+    data: 'dump:get:abc:boot',
+  });
+  assert.match(calls.at(-1).params.text, /disabled/);
+  assert.ok(!calls.some((c) => c.method === 'enqueue'));
+});
+test('start, help and guest ZIP replies omit OTA tools', async () => {
+  for (const command of ['/start', '/help']) await handleMessage('message', message(command));
+  await handleMessage('guest_message', {
+    ...message('https://example.com/ota.zip'),
+    guest_query_id: 'zip',
+  });
+  assert.match(calls.at(-1).params.result.input_message_content.message_text, /Delta/);
+  assert.doesNotMatch(JSON.stringify(calls), /dump|OTA|partition/i);
 });
 test('inline help answers once with an article', async () => {
   await handleMessage('inline_query', {

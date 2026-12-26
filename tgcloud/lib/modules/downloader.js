@@ -38,15 +38,17 @@ export class DownloaderModule extends BaseModule {
           ctx.msg?.entities,
         );
         if (!target) {
+          const command = `${escapeHtml(ctx.prefix)}dl`;
           const usageMsg =
             `<b>Download media</b>\n` +
-            `<code>${escapeHtml(ctx.prefix)}dl &lt;url&gt;</code>\n\n` +
+            `<code>${command} &lt;url&gt;</code>\n\n` +
             `<blockquote expandable>` +
             `<b>Platforms</b>\n` +
-            `• Instagram — reels, posts, carousels\n` +
-            `• TikTok — videos, photo slides\n` +
-            `• X — videos, GIFs, photos\n\n` +
-            `Send the link on its own, or reply to a message that contains it` +
+            `Instagram · reels, posts, carousels\n` +
+            `TikTok · videos, photo slides\n` +
+            `X · videos, GIFs, photos\n\n` +
+            `Send the link on its own, or reply to a message that contains it\n\n` +
+            `Example: <code>${command} https://www.instagram.com/p/POST_ID/</code>` +
             `</blockquote>`;
           await ctx.respond(usageMsg);
           return;
@@ -166,7 +168,7 @@ export class DownloaderModule extends BaseModule {
         parts.push(`<blockquote expandable>${escapeHtml(bodyText)}</blockquote>`);
       }
       if (authorLine) parts.push(authorLine);
-      parts.push(`<blockquote>${brandLine}</blockquote>`);
+      parts.push(brandLine);
 
       return parts.join('\n\n');
     };
@@ -227,7 +229,7 @@ export class DownloaderModule extends BaseModule {
         blocks.push(`<p>${authorLine}</p>`);
       }
 
-      blocks.push(`<blockquote>${brandLine}</blockquote>`);
+      blocks.push(`<p>${brandLine}</p>`);
 
       const mediaContainer = buildGuestMediaContainer(result.items);
       const buttonRow = `<tg-button-row align="center">\n  <tg-button type="url" style="primary" url="${escapeHtml(url)}">${buttonText}</tg-button>\n</tg-button-row>`;

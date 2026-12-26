@@ -10,9 +10,10 @@ import { WebModule } from './web.js';
 /**
  * Array of all auto-discovered module classes
  */
+export const DUMP_ENABLED = false;
 export const AUTO_MODULES = [
   DownloaderModule,
-  DumpModule,
+  ...(DUMP_ENABLED ? [DumpModule] : []),
   HelpModule,
   PingModule,
   StartModule,

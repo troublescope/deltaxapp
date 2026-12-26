@@ -19,9 +19,9 @@ export function buildHelpKeyboard(modules, page = 1, isGuest = false) {
   keyboard.row();
   if (pages > 1)
     keyboard
-      .text('‹', `help:page:${page === 1 ? pages : page - 1}`)
+      .text('‹ Prev', `help:page:${page === 1 ? pages : page - 1}`)
       .text(`${page}/${pages}`, `help:noop:${page}:${pages}`)
-      .text('›', `help:page:${page === pages ? 1 : page + 1}`)
+      .text('Next ›', `help:page:${page === pages ? 1 : page + 1}`)
       .row();
   if (!isGuest) keyboard.text('Close', 'help:close');
   return keyboard;
@@ -31,11 +31,13 @@ export function renderHelpMainMenu(modules, page = 1, prefix = '/', isGuest = fa
   return {
     text:
       '<b>Commands</b>\n\n' +
-      `<code>${p}dl &lt;link&gt;</code> — download a post\n` +
-      `<code>${p}ss &lt;url&gt;</code> — screenshot a page\n` +
-      `<code>${p}wallpaper</code> — today’s Bing wallpaper\n` +
-      `<code>${p}dump &lt;ota.zip URL&gt;</code> — extract Android partitions\n` +
-      `<code>${p}ping</code> — check Telegram API latency\n\n` +
+      `<code>${p}dl &lt;link&gt;</code> · Download a post\n` +
+      `<code>${p}ss &lt;url&gt;</code> · Screenshot a page\n` +
+      `<code>${p}wallpaper</code> · Today’s Bing wallpaper\n` +
+      (modules.some((mod) => mod.id === 'dump')
+        ? `<code>${p}dump &lt;ota.zip URL&gt;</code> · Extract Android partitions\n`
+        : '') +
+      `<code>${p}ping</code> · Check Telegram API latency\n\n` +
       `Reply to a link with a command, or choose a module for examples.\nIn groups, use <code>${p}command@bot_username</code> or mention the bot first.`,
     keyboard: buildHelpKeyboard(modules, page, isGuest),
   };
@@ -94,7 +96,7 @@ export class HelpModule extends BaseModule {
       const data = ctx.callbackQuery.data;
       if (data === 'help:close') {
         if (ctx.callbackQuery.inline_message_id)
-          await ctx.editMessageText('Commands closed.', { reply_markup: { inline_keyboard: [] } });
+          await ctx.editMessageText('Help closed', { reply_markup: { inline_keyboard: [] } });
         else await ctx.deleteMessage();
         return;
       }

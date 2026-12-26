@@ -138,7 +138,7 @@ export function renderDumpMenu(sid, manifest, page = 1, prefix = '/', isGuest = 
   let text =
     `<b>OTA payload</b>\n` +
     `Archive: <code>${escapeHtml(archiveName)}</code>\n\n` +
-    `Downloadable: ${partitionCount(safeParts.length)}`;
+    `${partitionCount(safeParts.length)} available`;
 
   if (blockedParts.length > 0) {
     const blockedNames = blockedParts
@@ -149,7 +149,7 @@ export function renderDumpMenu(sid, manifest, page = 1, prefix = '/', isGuest = 
 
   if (safeParts.length > 0) {
     text +=
-      `\n\nTap a partition to download it, or run\n` +
+      `\n\nSelect a partition to download it, or run\n` +
       `<code>${escapeHtml(prefix)}dump lk boot vendor_boot &lt;url&gt;</code>`;
   }
 
@@ -167,7 +167,7 @@ function generateSessionId() {
  */
 export class DumpModule extends BaseModule {
   id = 'dump';
-  name = 'OTA Dump';
+  name = 'OTA dump';
   description = 'Extracts partition images from Android OTA archives';
   version = '1.0.0';
 
@@ -280,20 +280,12 @@ export class DumpModule extends BaseModule {
     if (bytes.length > TELEGRAM_RAW_LIMIT_BYTES)
       throw new Error('The compressed image exceeds the Telegram upload limit.');
     const archiveName = manifest.url.split('/').pop()?.split('?')[0] || 'ota.zip';
-    let caption = renderDumpCaption(
+    const caption = renderDumpCaption(
       fileName,
       archiveName,
       partition,
       useGzip ? bytes.length : undefined,
     );
-
-    caption +=
-      '\nSHA-256: <code>' +
-      partition.verification.hash +
-      '</code> (verified)' +
-      '\nDownloaded: <code>' +
-      partition.verification.downloadedBytes +
-      ' bytes</code>';
     const sent = await ctx.api.sendDocument(chatId, new InputFile(bytes, fileName), {
       caption,
       parse_mode: 'HTML',
@@ -351,12 +343,14 @@ export class DumpModule extends BaseModule {
 
         const parsed = parseDumpArgs(ctx.input, replyText);
         if (!parsed.url) {
+          const command = escapeHtml(`${ctx.prefix}dump`);
           await ctx.respond(
-            `<b>OTA payload</b>\n\n` +
+            `<b>OTA payload</b>\n` +
+              `<code>${command} &lt;ota_zip_url&gt;</code>\n\n` +
               `<blockquote expandable>` +
-              `<b>Usage</b>\n` +
-              `• <code>${escapeHtml(ctx.prefix)}dump &lt;ota_zip_url&gt;</code> — pick partitions from buttons\n` +
-              `• <code>${escapeHtml(ctx.prefix)}dump lk boot vendor_boot &lt;ota_zip_url&gt;</code> — download directly` +
+              `List partitions and choose from buttons with the command above.\n` +
+              `To download directly, add partition names:\n` +
+              `<code>${command} lk boot vendor_boot &lt;ota_zip_url&gt;</code>` +
               `</blockquote>`,
           );
           return;
@@ -419,10 +413,8 @@ export class DumpModule extends BaseModule {
           if (!part) {
             await ctx.api.sendMessage(
               targetChatId,
-              statusLine(
-                'warn',
-                `${reqName} was not found in payload.bin. Available: ${manifest.partitions.map((p) => p.name).join(', ')}`,
-              ),
+              `${statusLine('warn', `${reqName} was not found in payload.bin`)}\n` +
+                `Available: <code>${escapeHtml(manifest.partitions.map((p) => p.name).join(', '))}</code>`,
               { parse_mode: 'HTML' },
             );
             continue;

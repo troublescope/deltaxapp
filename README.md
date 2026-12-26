@@ -2,7 +2,7 @@
 
 # Delta App
 
-**A Telegram bot for media downloads, Android OTA extraction, and useful links.**
+**A Telegram bot for media downloads, web screenshots, and Bing wallpapers.**
 
 [![Runtime](https://img.shields.io/badge/runtime-tgcloud-111827)](https://tgcloud.ai)
 [![Tests](https://img.shields.io/badge/tests-passing-16a34a)](#verification)
@@ -12,7 +12,7 @@
 
 ---
 
-Delta runs on Telegram Serverless. It downloads public posts, extracts Android OTA partitions, takes web screenshots, and fetches Bing wallpapers. The port includes seven modules from [DeltaUniverse/DeltaxApp](https://github.com/DeltaUniverse/DeltaxApp). AI and Cloudflare bindings are excluded.
+Delta runs on Telegram Serverless. Six of the seven modules from [DeltaUniverse/DeltaxApp](https://github.com/DeltaUniverse/DeltaxApp) are active. Android OTA extraction is disabled by `DUMP_ENABLED` in `tgcloud/lib/modules/index.js`, including `/dump`, `/ota`, `/payload` and guest ZIP links. AI and Cloudflare bindings are excluded.
 
 ## Commands
 
@@ -24,7 +24,6 @@ Delta runs on Telegram Serverless. It downloads public posts, extracts Android O
 | `/ss <url>`                                      | Screenshot a public page; `/web` is an alias                      |
 | `/wallpaper [random\|0-7] [market] [resolution]` | Bing wallpaper; `/bing` is an alias                               |
 | `/ping`                                          | Telegram API latency; `/p` is an alias                            |
-| `/dump [partitions...] <ota.zip URL>`            | List or extract OTA partitions; `/ota` and `/payload` are aliases |
 | `/setprefix <prefix>`                            | Change the prefix; requires a configured owner                    |
 
 In private chats, sending a supported post link also downloads it. Commands can

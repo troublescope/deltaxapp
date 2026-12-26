@@ -11,15 +11,32 @@ export function formatPartitionSize(bytes) {
   return `${mebibytes} MiB`;
 }
 
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Number((bytes / 1024).toFixed(1))} KiB`;
+  if (bytes < 1024 * 1024 * 1024) return `${Number((bytes / (1024 * 1024)).toFixed(1))} MiB`;
+  return `${Number((bytes / (1024 * 1024 * 1024)).toFixed(2))} GiB`;
+}
+
 export function renderDumpCaption(fileName, archiveName, partition, compressedSize) {
   const size = formatPartitionSize(partition.size);
   const sizeLine =
     compressedSize === undefined ? size : `${size} → ${formatPartitionSize(compressedSize)} (gzip)`;
 
-  return (
+  let caption =
     `<b>${escapeHtml(fileName)}</b>\n\n` +
     `Partition: <code>${escapeHtml(partition.name)}</code>\n` +
     `Size: <code>${escapeHtml(sizeLine)}</code>\n` +
-    `Archive: <code>${escapeHtml(archiveName)}</code>`
-  );
+    `Archive: <code>${escapeHtml(archiveName)}</code>`;
+
+  const verification = partition.verification;
+  if (verification?.hash) {
+    caption += `\nSHA-256: <code>${escapeHtml(verification.hash)}</code> (verified)`;
+  }
+  if (Number.isFinite(verification?.downloadedBytes)) {
+    caption += `\nDownloaded: <code>${escapeHtml(formatBytes(verification.downloadedBytes))}</code>`;
+  }
+
+  return caption;
 }
