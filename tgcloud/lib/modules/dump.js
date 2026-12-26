@@ -19,6 +19,7 @@ import {
   TELEGRAM_RAW_LIMIT_BYTES,
 } from '../utils/index.js';
 import { formatPartitionSize, renderDumpCaption } from '../utils/dump_caption.js';
+import { fetch } from '../core/http.js';
 
 export const DUMP_GRID_COLS = 2;
 export const DUMP_GRID_ROWS = 4;
@@ -215,6 +216,64 @@ export class DumpModule extends BaseModule {
 
     await ctx.api.sendChatAction(chatId, 'upload_document').catch(() => {});
 
+    const apiUrl = ctx.env?.DUMP_API_URL;
+    const apiSecret = ctx.env?.DUMP_API_SECRET;
+    if (apiUrl || apiSecret) {
+      if (!apiUrl || !apiSecret)
+        throw new Error('The dump API URL and secret must both be configured.');
+      let response;
+      let result;
+      try {
+        response = await fetch(apiUrl, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json', 'x-dump-secret': apiSecret },
+          body: JSON.stringify({
+            url: manifest.url,
+            dataStart: manifest.dataStart,
+            totalZipSize: manifest.totalZipSize,
+            blockSize: manifest.blockSize,
+            downloadedBytes: manifest.downloadedBytes || 0,
+            partition,
+            chatId,
+            replyToMessageId,
+          }),
+        });
+        result = await response.json();
+      } catch {
+        throw new Error(
+          'Dump API delivery could not be confirmed. Check the chat before trying again.',
+        );
+      }
+      if (!response.ok || result?.ok !== true) {
+        const status = response.status;
+        if (status === 401 || status === 403)
+          throw new Error('The dump API rejected its credentials. Contact the bot owner.');
+        throw new Error(
+          `Dump API failed (HTTP ${status}). Delivery could not be confirmed. Check the chat before trying again.`,
+        );
+      }
+      if (
+        result.verification?.verified !== true ||
+        result.verification.hash !== partition.hash ||
+        typeof result.fileId !== 'string' ||
+        !result.fileId ||
+        !Number.isSafeInteger(result.messageId) ||
+        result.messageId <= 0 ||
+        typeof result.fileName !== 'string' ||
+        typeof result.caption !== 'string'
+      )
+        throw new Error(
+          'The dump API returned an incomplete delivery result. Check the chat before trying again.',
+        );
+      return {
+        fileName: result.fileName,
+        fileId: result.fileId,
+        messageId: result.messageId,
+        caption: result.caption,
+      };
+    }
+
     const useGzip = partition.size > TELEGRAM_RAW_LIMIT_BYTES;
     const fileName = useGzip ? `${partition.name}.img.gz` : `${partition.name}.img`;
     const bytes = await extractPartitionBytes(manifest, partition, useGzip);
@@ -249,7 +308,19 @@ export class DumpModule extends BaseModule {
   }
 
   async trySendGuestDirect(ctx, manifest, part, dmChatId) {
-    const uploaded = await this.sendExtractedPartition(ctx, manifest, part, dmChatId);
+    let uploaded;
+    try {
+      uploaded = await this.sendExtractedPartition(ctx, manifest, part, dmChatId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await ctx
+        .respond(
+          renderDumpFailure(`Could not deliver ${part.name}`, msg) +
+            '\nCheck your private chat before trying again.',
+        )
+        .catch(() => {});
+      return true;
+    }
     if (!uploaded?.fileId) return false;
     try {
       await ctx.answerGuestQuery({
@@ -265,7 +336,10 @@ export class DumpModule extends BaseModule {
       }
       return true;
     } catch {
-      return false;
+      // The document already reached the private chat. Never extract it again
+      // merely because Telegram rejected or expired the guest response.
+      await ctx.respond(renderDumpDelivery(1, ctx.me?.username || 'deltaxapp')).catch(() => {});
+      return true;
     }
   }
 

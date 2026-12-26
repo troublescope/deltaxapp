@@ -16,7 +16,9 @@ Upstream code is MIT licensed; see [LICENSE](../LICENSE).
 
 AI and all Cloudflare-specific infrastructure were deliberately excluded at the
 user's request. There is no Workers AI binding, Cloudflare D1, Worker request
-handler, Hono, grammY runtime dependency, socket bypass, or Vercel extraction API.
+handler, Hono, grammY runtime dependency, or socket bypass. The Vercel extraction
+API was added on December 23, 2026 to move image reconstruction and document
+uploads out of tgcloud when configured.
 
 ## Runtime changes
 
@@ -28,6 +30,10 @@ handler, Hono, grammY runtime dependency, socket bypass, or Vercel extraction AP
   Sessions expire after 30 minutes; expired records are removed when saving a session.
 - OTA commands and partition buttons enqueue deployed tasks. Tasks run at most
   once and are not retried automatically. Other commands await SDK calls directly.
+- With dump API configuration enabled, OTA tasks send the selected partition
+  metadata to Vercel, which verifies the raw image before uploading it. The
+  generated Node bundle reuses the tgcloud extractor with native fetch.
+  API delivery failures never trigger a second local upload.
 - The runtime lacks `URL`, `URLSearchParams`, and `atob`. Local parsing, form, and
   base64 adapters replace these browser globals. HTTP bodies use SDK async iterables.
 - Gzip uses synchronous, vendored fflate JavaScript instead of browser streams.
@@ -45,8 +51,9 @@ verified against live posts. Telegram must also be able to fetch returned media.
 OTA archives must contain an uncompressed `payload.bin` ZIP member and support
 HTTP byte ranges. Partitions have the upstream 128 MiB application limit and are
 gzipped above 48 MiB. A compressed file still exceeding 48 MiB is refused.
-Incremental operations and Zstandard operations are not supported. Large jobs
-also remain subject to tgcloud execution and memory limits; local fixture tests
+Incremental operations are refused. Zstandard full-image operations are supported.
+Large jobs remain subject to the selected runtime's execution and memory limits,
+including Vercel's 60-second function limit. Local fixture tests
 are not a guarantee that every real-world OTA fits those limits.
 
 ## Vendored libraries

@@ -48,7 +48,10 @@ npx tgcloud run tasks/verify '{}'
 
 `push` deploys code; `migrate` creates the OTA session table. OTA work uses the
 `process_message` and `extract_partition` background tasks, so deploy the full
-project before trying `/dump`. There is no local web server or build step.
+project before trying `/dump`. With the dump API configured, these tasks read
+the manifest and call Vercel to reconstruct, verify, and upload the image.
+There is no local web server. Build the Vercel function with
+`npm run build:dump-api` before deploying the `vercel/` directory.
 
 Set the bot owner's Telegram user ID using the authenticated CLI:
 
@@ -65,6 +68,14 @@ npx tgcloud run tasks/configure '{ greetings: false }'
 
 Configuration stays in KV across updates and deployments. The owner is unset by
 default; no user can change the prefix until configured.
+
+The production dump API is `https://deltax-dump.vercel.app/api/dump`. Set
+`dumpApiUrl` and `dumpApiSecret` together using the authenticated configuration
+task. The shared secret must match Vercel's `DUMP_API_TGCLOUD_SECRET` or
+`DUMP_API_SECRET`. Keep it out of source control and terminal history.
+`npx tgcloud run tasks/verify_dump '{}'` checks the configured API through the
+platform SDK and compares bot identities without sending a chat message.
+See [OTA deployment and API details](docs/dump.md).
 
 ## Verification
 
