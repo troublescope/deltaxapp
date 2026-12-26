@@ -2,7 +2,13 @@ import { parsePayloadManifest, extractPartitionBytes } from '../lib/utils/extrac
 
 // Read-only diagnostic: exercises the same SDK Range and hash path as /dump,
 // without sending Telegram messages or storing an image.
-export default async function ({ url, partition: name = 'lk' }) {
+export default async function ({
+  url,
+  partition: name = 'lk',
+}: {
+  url: string;
+  partition?: string;
+}) {
   const manifest = await parsePayloadManifest(url);
   const partition = manifest.partitions.find((part) => part.name === name);
   if (!partition)

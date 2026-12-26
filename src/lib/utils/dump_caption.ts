@@ -6,12 +6,12 @@
 
 import { escapeHtml } from './escape_html.js';
 
-export function formatPartitionSize(bytes) {
+export function formatPartitionSize(bytes: number) {
   const mebibytes = Number((bytes / (1024 * 1024)).toFixed(2));
   return `${mebibytes} MiB`;
 }
 
-export function formatBytes(bytes) {
+export function formatBytes(bytes: number) {
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Number((bytes / 1024).toFixed(1))} KiB`;
@@ -19,7 +19,12 @@ export function formatBytes(bytes) {
   return `${Number((bytes / (1024 * 1024 * 1024)).toFixed(2))} GiB`;
 }
 
-export function renderDumpCaption(fileName, archiveName, partition, compressedSize) {
+export function renderDumpCaption(
+  fileName: string,
+  archiveName: string,
+  partition: import('./extractors/payload.js').Partition,
+  compressedSize?: number,
+) {
   const size = formatPartitionSize(partition.size);
   const sizeLine =
     compressedSize === undefined ? size : `${size} → ${formatPartitionSize(compressedSize)} (gzip)`;
@@ -34,7 +39,7 @@ export function renderDumpCaption(fileName, archiveName, partition, compressedSi
   if (verification?.hash) {
     caption += `\nSHA-256: <code>${escapeHtml(verification.hash)}</code> (verified)`;
   }
-  if (Number.isFinite(verification?.downloadedBytes)) {
+  if (verification && Number.isFinite(verification.downloadedBytes)) {
     caption += `\nDownloaded: <code>${escapeHtml(formatBytes(verification.downloadedBytes))}</code>`;
   }
 

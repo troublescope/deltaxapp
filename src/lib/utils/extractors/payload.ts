@@ -1,3 +1,8 @@
+type RangeFetch = typeof fetch & { rangeClient?: ReturnType<typeof createRangeClient> };
+export type Partition = ReturnType<typeof parsePartitionUpdate> & {
+  verification?: { hash: string; verified: true; downloadedBytes: number };
+};
+export type Manifest = Awaited<ReturnType<typeof parsePayloadManifest>>;
 import { gzipSync } from '../../vendor/fflate.js';
 import { fetch, publicUrl } from '../../core/http.js';
 import { createRangeClient, RANGE_CHUNK_BYTES } from './range.js';
@@ -28,29 +33,29 @@ export const PayloadOpType = {
   ZSTD: 17,
 };
 
-function readUint16LE(buf, offset) {
+function readUint16LE(buf: Uint8Array, offset: number) {
   return buf[offset] | (buf[offset + 1] << 8);
 }
 
-function readUint32LE(buf, offset) {
+function readUint32LE(buf: Uint8Array, offset: number) {
   return (
     (buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)) >>> 0
   );
 }
 
-function readUint64LE(buf, offset) {
+function readUint64LE(buf: Uint8Array, offset: number) {
   const lo = readUint32LE(buf, offset);
   const hi = readUint32LE(buf, offset + 4);
   return hi * 0x100000000 + lo;
 }
 
-function readUint32BE(buf, offset) {
+function readUint32BE(buf: Uint8Array, offset: number) {
   return (
     ((buf[offset] << 24) | (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3]) >>> 0
   );
 }
 
-function readUint64BE(buf, offset) {
+function readUint64BE(buf: Uint8Array, offset: number) {
   const hi = readUint32BE(buf, offset);
   const lo = readUint32BE(buf, offset + 4);
   return hi * 0x100000000 + lo;
@@ -59,7 +64,12 @@ function readUint64BE(buf, offset) {
 /**
  * Fetches an inclusive byte range [start, end] from a URL.
  */
-export async function fetchRange(url, start, end, fetchImpl = fetch) {
+export async function fetchRange(
+  url: string,
+  start: number,
+  end: number,
+  fetchImpl: RangeFetch = fetch,
+) {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start)
     throw new Error('Invalid byte range.');
   const client = fetchImpl.rangeClient || createRangeClient(fetchImpl);
@@ -71,7 +81,7 @@ export async function fetchRange(url, start, end, fetchImpl = fetch) {
   return output;
 }
 
-export async function probeRemoteZip(url, fetchImpl = fetch) {
+export async function probeRemoteZip(url: string, fetchImpl: RangeFetch = fetch) {
   const client = fetchImpl.rangeClient || createRangeClient(fetchImpl);
   const { totalSize } = await client.request(url, 0, 0);
   if (!Number.isSafeInteger(totalSize) || totalSize < 22) throw new Error('Invalid ZIP size.');
@@ -81,7 +91,7 @@ export async function probeRemoteZip(url, fetchImpl = fetch) {
 /**
  * Locates `payload.bin` inside a remote ZIP / ZIP64 archive using HTTP Range requests.
  */
-export async function findPayloadOffset(url, fetchImpl = fetch) {
+export async function findPayloadOffset(url: string, fetchImpl: RangeFetch = fetch) {
   const { totalSize } = await probeRemoteZip(url, fetchImpl);
   const tailSize = Math.min(22 + 65535, totalSize);
   const tailStart = totalSize - tailSize;
@@ -227,7 +237,7 @@ export async function findPayloadOffset(url, fetchImpl = fetch) {
 
 // --- Lightweight Protobuf Wire Parser for DeltaArchiveManifest ---
 
-function readVarint(buf, pos) {
+function readVarint(buf: Uint8Array, pos: number) {
   let result = 0;
   let multiplier = 1;
   let i = pos;
@@ -244,7 +254,7 @@ function readVarint(buf, pos) {
   throw new Error('Truncated protobuf varint');
 }
 
-function* iterProtoFields(buf) {
+function* iterProtoFields(buf: Uint8Array) {
   let i = 0;
   while (i < buf.length) {
     const [tag, nextPos] = readVarint(buf, i);
@@ -276,7 +286,7 @@ function* iterProtoFields(buf) {
   }
 }
 
-function parseExtent(buf) {
+function parseExtent(buf: Uint8Array) {
   let startBlock = 0;
   let numBlocks = 0;
   for (const f of iterProtoFields(buf)) {
@@ -286,7 +296,7 @@ function parseExtent(buf) {
   return { startBlock, numBlocks };
 }
 
-function parseInstallOp(buf) {
+function parseInstallOp(buf: Uint8Array) {
   let type = 0;
   let dataOffset = 0;
   let dataLength = 0;
@@ -304,7 +314,7 @@ function parseInstallOp(buf) {
   return { type, dataOffset, dataLength, dstExtents };
 }
 
-function parsePartitionUpdate(buf, textDecoder) {
+function parsePartitionUpdate(buf: Uint8Array, textDecoder: TextDecoder) {
   let name = '';
   let size = 0;
   let hash = '';
@@ -338,12 +348,12 @@ function parsePartitionUpdate(buf, textDecoder) {
 /**
  * Parses the CrAU v2 header and DeltaArchiveManifest from a remote payload.bin.
  */
-export async function parsePayloadManifest(url, fetchImpl = fetch) {
+export async function parsePayloadManifest(url: string, fetchImpl: RangeFetch = fetch) {
   url = publicUrl(url);
   const stats = { downloadedBytes: 0 };
   const rangeClient = createRangeClient(fetchImpl, stats);
   const originalFetch = fetchImpl;
-  const rangedFetch = (...args) => originalFetch(...args);
+  const rangedFetch = (...args: Parameters<typeof fetch>) => originalFetch(...args);
   rangedFetch.rangeClient = rangeClient;
   fetchImpl = rangedFetch;
   const { totalZipSize, payloadStart } = await findPayloadOffset(url, fetchImpl);
@@ -379,7 +389,7 @@ export async function parsePayloadManifest(url, fetchImpl = fetch) {
 
   const textDecoder = new TextDecoder();
   let blockSize = 4096;
-  const partitions = [];
+  const partitions: Partition[] = [];
 
   for (const f of iterProtoFields(manifestBuf)) {
     if (f.field === 3 && typeof f.value === 'number') {
@@ -410,7 +420,13 @@ export async function parsePayloadManifest(url, fetchImpl = fetch) {
 /**
  * Streams a single partition's decoded raw image bytes sequentially.
  */
-export async function* streamPartition(url, dataStart, partition, blockSize, fetchImpl = fetch) {
+export async function* streamPartition(
+  url: string,
+  dataStart: number,
+  partition: Partition,
+  blockSize: number,
+  fetchImpl: RangeFetch = fetch,
+) {
   if (
     partition.incremental ||
     partition.operations.some((op) => ![0, 1, 6, 7, 8, 17].includes(op.type))
@@ -445,7 +461,12 @@ export async function* streamPartition(url, dataStart, partition, blockSize, fet
   }
 }
 
-export async function extractPartitionBytes(manifest, partition, gzipCompress, fetchImpl = fetch) {
+export async function extractPartitionBytes(
+  manifest: Manifest,
+  partition: Partition,
+  gzipCompress: boolean,
+  fetchImpl: RangeFetch = fetch,
+) {
   delete partition.verification;
   if (
     manifest.incremental ||
@@ -467,7 +488,7 @@ export async function extractPartitionBytes(manifest, partition, gzipCompress, f
     totalSize: manifest.totalZipSize,
   };
   const client = createRangeClient(fetchImpl, stats);
-  const rangedFetch = (...args) => fetchImpl(...args);
+  const rangedFetch = (...args: Parameters<typeof fetch>) => fetchImpl(...args);
   rangedFetch.rangeClient = client;
   const intervals = [];
   for (const op of partition.operations) {

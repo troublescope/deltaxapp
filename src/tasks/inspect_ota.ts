@@ -1,7 +1,7 @@
 import { parsePayloadManifest, MAX_PARTITION_RAW_BYTES } from '../lib/utils/extractors/payload.js';
 
 // Parse only the ranged ZIP directory and OTA manifest; no partition data is downloaded.
-export default async function ({ url }) {
+export default async function ({ url }: { url: unknown }) {
   if (typeof url !== 'string' || url.length > 2048) throw new Error('Provide one OTA ZIP URL.');
   const manifest = await parsePayloadManifest(url);
   return {

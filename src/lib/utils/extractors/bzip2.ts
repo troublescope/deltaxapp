@@ -16,7 +16,7 @@ const CRC32_TABLE = (() => {
   return table;
 })();
 
-function updateBzip2Crc(crc, byte) {
+function updateBzip2Crc(crc: number, byte: number) {
   return ((crc << 8) ^ CRC32_TABLE[((crc >>> 24) ^ byte) & 0xff]) >>> 0;
 }
 
@@ -24,13 +24,13 @@ class BitReader {
   pos = 0;
   bitBuf = 0;
   bitCount = 0;
-  data;
+  data: Uint8Array;
 
-  constructor(data) {
+  constructor(data: Uint8Array) {
     this.data = data;
   }
 
-  readBits(n) {
+  readBits(n: number) {
     while (this.bitCount < n) {
       if (this.pos >= this.data.length) {
         throw new Error('Unexpected end of bzip2 stream');
@@ -52,7 +52,7 @@ class BitReader {
   }
 }
 
-function buildHuffmanTable(lengths, alphaSize) {
+function buildHuffmanTable(lengths: Uint8Array, alphaSize: number) {
   let minLen = 32;
   let maxLen = 0;
   for (let i = 0; i < alphaSize; i++) {
@@ -96,7 +96,7 @@ function buildHuffmanTable(lengths, alphaSize) {
   return { minLen, maxLen, limit, base: codeBase, perm };
 }
 
-function decodeSymbol(reader, table) {
+function decodeSymbol(reader: BitReader, table: ReturnType<typeof buildHuffmanTable>) {
   let zn = table.minLen;
   let zvec = reader.readBits(zn);
   while (zvec > table.limit[zn]) {
@@ -109,17 +109,17 @@ function decodeSymbol(reader, table) {
   return table.perm[zvec - table.base[zn]];
 }
 
-let sharedTt = null;
-let sharedOut = null;
+let sharedTt: Uint32Array | null = null;
+let sharedOut: Uint8Array | null = null;
 
-function getSharedTt(size) {
+function getSharedTt(size: number) {
   if (!sharedTt || sharedTt.length < size) {
     sharedTt = new Uint32Array(size);
   }
   return sharedTt;
 }
 
-function getSharedOut(size) {
+function getSharedOut(size: number) {
   if (!sharedOut || sharedOut.length < size) {
     sharedOut = new Uint8Array(size);
   }
@@ -129,7 +129,7 @@ function getSharedOut(size) {
 /**
  * Decompresses a standard BZh[1-9] bzip2 buffer into a raw Uint8Array.
  */
-export function decompressBzip2(input) {
+export function decompressBzip2(input: Uint8Array) {
   if (input.length < 4 || input[0] !== 0x42 || input[1] !== 0x5a || input[2] !== 0x68) {
     throw new Error('Invalid bzip2 header (expected BZh)');
   }
@@ -215,7 +215,7 @@ export function decompressBzip2(input) {
     }
 
     // Read Huffman code lengths per group
-    const tables = [];
+    const tables: ReturnType<typeof buildHuffmanTable>[] = [];
     for (let g = 0; g < nGroups; g++) {
       const lengths = new Uint8Array(alphaSize);
       let curr = reader.readBits(5);
@@ -305,7 +305,7 @@ export function decompressBzip2(input) {
     let stateOutCh = -1;
     let count = 0;
 
-    const emitByte = (b) => {
+    const emitByte = (b: number) => {
       outBuf[outLen++] = b;
       blockCrc = updateBzip2Crc(blockCrc, b);
     };

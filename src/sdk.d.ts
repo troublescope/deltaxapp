@@ -35,7 +35,7 @@ declare module 'sdk' {
     ok: boolean;
     url: string;
     headers: { get(name: string): string | null };
-    body: AsyncIterable<Uint8Array>;
+    body: AsyncIterable<Uint8Array> & { cancel?(): Promise<void> };
     json(): Promise<unknown>;
     text(): Promise<string>;
   }>;

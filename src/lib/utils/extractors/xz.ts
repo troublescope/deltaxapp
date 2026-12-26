@@ -6,7 +6,7 @@
 
 const XZ_MAGIC = [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00];
 
-const CHECK_SIZE_MAP = {
+const CHECK_SIZE_MAP: Partial<Record<number, number>> = {
   0x00: 0, // None
   0x01: 4, // CRC32
   0x04: 8, // CRC64
@@ -35,7 +35,7 @@ const K_BIT_MODEL_TOTAL = 1 << K_NUM_BIT_MODEL_TOTAL_BITS;
 const K_NUM_MOVE_BITS = 5;
 const K_TOP_VALUE = 1 << 24;
 
-function initProbs(probs) {
+function initProbs(probs: Uint16Array) {
   probs.fill(K_BIT_MODEL_TOTAL >>> 1);
 }
 
@@ -43,9 +43,9 @@ class RangeDecoder {
   pos = 0;
   range = 0xffffffff;
   code = 0;
-  buf;
+  buf: Uint8Array;
 
-  constructor(buf) {
+  constructor(buf: Uint8Array) {
     this.buf = buf;
   }
 
@@ -75,7 +75,7 @@ class RangeDecoder {
     }
   }
 
-  decodeBit(probs, index) {
+  decodeBit(probs: Uint16Array, index: number) {
     const prob = probs[index];
     const bound = (this.range >>> K_NUM_BIT_MODEL_TOTAL_BITS) * prob;
     if (this.code < bound) {
@@ -91,7 +91,7 @@ class RangeDecoder {
     return 1;
   }
 
-  decodeDirectBits(numBits) {
+  decodeDirectBits(numBits: number) {
     let res = 0;
     for (let i = numBits; i > 0; i--) {
       this.range >>>= 1;
@@ -103,7 +103,7 @@ class RangeDecoder {
     return res;
   }
 
-  bitTreeDecode(probs, offset, numBits) {
+  bitTreeDecode(probs: Uint16Array, offset: number, numBits: number) {
     let m = 1;
     for (let i = 0; i < numBits; i++) {
       m = (m << 1) | this.decodeBit(probs, offset + m);
@@ -111,7 +111,7 @@ class RangeDecoder {
     return m - (1 << numBits);
   }
 
-  reverseBitTreeDecode(probs, offset, numBits) {
+  reverseBitTreeDecode(probs: Uint16Array, offset: number, numBits: number) {
     let m = 1;
     let symbol = 0;
     for (let i = 0; i < numBits; i++) {
@@ -136,7 +136,7 @@ class LenDecoder {
     initProbs(this.high);
   }
 
-  decode(rc, posState) {
+  decode(rc: RangeDecoder, posState: number) {
     if (rc.decodeBit(this.choice, 0) === 0) {
       return rc.bitTreeDecode(this.low, posState * K_LEN_NUM_LOW_SYMBOLS, K_LEN_NUM_LOW_BITS);
     }
@@ -154,10 +154,10 @@ class LenDecoder {
   }
 }
 
-let sharedXzDict = null;
-let sharedXzOut = null;
+let sharedXzDict: Uint8Array | null = null;
+let sharedXzOut: Uint8Array | null = null;
 
-function getSharedXzDict(size) {
+function getSharedXzDict(size: number) {
   if (!sharedXzDict || sharedXzDict.length < size) {
     sharedXzDict = new Uint8Array(size);
   } else {
@@ -166,7 +166,7 @@ function getSharedXzDict(size) {
   return sharedXzDict.subarray(0, size);
 }
 
-function getSharedXzOut(size) {
+function getSharedXzOut(size: number) {
   if (!sharedXzOut || sharedXzOut.length < size) {
     sharedXzOut = new Uint8Array(size);
   }
@@ -174,7 +174,7 @@ function getSharedXzOut(size) {
 }
 
 class Lzma2Decoder {
-  dict;
+  dict: Uint8Array;
   dictPos = 0;
   dictFull = false;
 
@@ -203,7 +203,7 @@ class Lzma2Decoder {
   repLenDecoder = new LenDecoder();
   litProbs = new Uint16Array(0x300 << 3);
 
-  constructor(dictSize) {
+  constructor(dictSize: number) {
     this.dict = getSharedXzDict(Math.max(4096, dictSize));
     this.resetState();
   }
@@ -228,7 +228,7 @@ class Lzma2Decoder {
     initProbs(this.litProbs);
   }
 
-  setProps(propByte) {
+  setProps(propByte: number) {
     if (propByte >= 225) {
       throw new Error(`Invalid LZMA2 properties byte: ${propByte}`);
     }
@@ -249,12 +249,12 @@ class Lzma2Decoder {
     initProbs(this.litProbs);
   }
 
-  getDictByte(dist) {
+  getDictByte(dist: number) {
     const idx = this.dictPos - dist - 1;
     return this.dict[idx >= 0 ? idx : idx + this.dict.length];
   }
 
-  putByte(b, out, outPos) {
+  putByte(b: number, out: Uint8Array, outPos: number) {
     this.dict[this.dictPos++] = b;
     if (this.dictPos === this.dict.length) {
       this.dictPos = 0;
@@ -264,7 +264,7 @@ class Lzma2Decoder {
     return outPos + 1;
   }
 
-  decodeLiteral(rc, totalOut, prevByte) {
+  decodeLiteral(rc: RangeDecoder, totalOut: number, prevByte: number) {
     const litState = ((totalOut & ((1 << this.lp) - 1)) << this.lc) | (prevByte >>> (8 - this.lc));
     const base = litState * 0x300;
     let symbol = 1;
@@ -288,7 +288,7 @@ class Lzma2Decoder {
     return symbol & 0xff;
   }
 
-  decodeDistance(rc, len) {
+  decodeDistance(rc: RangeDecoder, len: number) {
     const lenState = Math.min(len - K_MATCH_MIN_LEN, K_NUM_LEN_TO_POS_STATES - 1);
     const slot = rc.bitTreeDecode(this.posSlot, lenState * 64, 6);
     if (slot < K_START_POS_MODEL_INDEX) {
@@ -307,7 +307,7 @@ class Lzma2Decoder {
     return dist >>> 0;
   }
 
-  decodeBlock(input, startOffset) {
+  decodeBlock(input: Uint8Array, startOffset: number) {
     let pos = startOffset;
     const chunks = [];
     let totalLen = 0;
@@ -364,7 +364,8 @@ class Lzma2Decoder {
       pos += compSize;
       rc.init();
 
-      const out = chunks.length === 0 ? getSharedXzOut(uncompSize) : new Uint8Array(uncompSize);
+      const out: Uint8Array =
+        chunks.length === 0 ? getSharedXzOut(uncompSize) : new Uint8Array(uncompSize);
       let outPos = 0;
       const posMask = (1 << this.pb) - 1;
 
@@ -440,7 +441,7 @@ class Lzma2Decoder {
   }
 }
 
-function readXzVarint(buf, pos) {
+function readXzVarint(buf: Uint8Array, pos: number) {
   let val = 0;
   let shift = 0;
   let i = pos;
@@ -455,7 +456,7 @@ function readXzVarint(buf, pos) {
   throw new Error('Truncated XZ varint');
 }
 
-function decodeLzma2DictSize(propByte) {
+function decodeLzma2DictSize(propByte: number) {
   const bits = propByte & 0x3f;
   if (bits > 40) throw new Error(`Invalid LZMA2 dict prop: ${bits}`);
   if (bits === 40) return 0xffffffff;
@@ -465,7 +466,7 @@ function decodeLzma2DictSize(propByte) {
 /**
  * JavaScript XZ (LZMA2) decompressor.
  */
-export function decompressXz(input) {
+export function decompressXz(input: Uint8Array) {
   if (input.length < 24) {
     throw new Error('Invalid XZ stream (too short)');
   }

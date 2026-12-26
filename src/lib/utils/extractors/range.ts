@@ -4,12 +4,16 @@ export const RANGE_CHUNK_BYTES = 1024 * 1024;
 export const RANGE_TIMEOUT_MS = 30000;
 
 // Stats count response body bytes, including partial bodies from failed attempts.
-export function createRangeClient(fetchImpl = fetch, stats = { downloadedBytes: 0 }, options = {}) {
+export function createRangeClient(
+  fetchImpl = fetch,
+  stats: { downloadedBytes: number; totalSize?: number } = { downloadedBytes: 0 },
+  options: { attempts?: number; timeoutMs?: number } = {},
+) {
   const timeoutMs = options.timeoutMs ?? RANGE_TIMEOUT_MS;
   const attempts = options.attempts ?? 3;
   return {
     stats,
-    async request(url, start, end) {
+    async request(url: string, start: number, end: number) {
       publicUrl(url);
       if (
         !Number.isSafeInteger(start) ||
@@ -48,8 +52,9 @@ export function createRangeClient(fetchImpl = fetch, stats = { downloadedBytes: 
             const error = new Error(
               `Server must support HTTP Range (206); received HTTP ${response.status}. Full ZIP downloads are disabled.`,
             );
-            error.permanent = response.status < 500 && response.status !== 429;
-            throw error;
+            throw Object.assign(error, {
+              permanent: response.status < 500 && response.status !== 429,
+            });
           }
           const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
             response.headers.get('content-range') || '',
@@ -89,12 +94,17 @@ export function createRangeClient(fetchImpl = fetch, stats = { downloadedBytes: 
           if (offset !== length) throw new Error('Remote byte range is truncated.');
           return { bytes: output, totalSize: Number(range[3]) };
         } catch (error) {
-          if (error.permanent || attempt + 1 === attempts) throw error;
+          if (
+            (error instanceof Error && 'permanent' in error && error.permanent) ||
+            attempt + 1 === attempts
+          )
+            throw error;
         } finally {
           if (timer !== undefined) clearTimeout(timer);
           await response?.body?.cancel?.().catch(() => {});
         }
       }
+      throw new Error('Invalid range attempt count.');
     },
   };
 }
