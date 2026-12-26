@@ -3,7 +3,8 @@ import ParseUrl from '../vendor/url-parse.js';
 // tgcloud has no browser URL globals. These local adapters cover parsing and
 // form encoding used by the original extractors without modifying globals.
 export class URLSearchParams {
-  constructor(input = '') {
+  private pairs: string[][];
+  constructor(input: string | string[][] | Record<string, string | number> = '') {
     this.pairs =
       typeof input === 'string'
         ? input
@@ -21,11 +22,11 @@ export class URLSearchParams {
           ? input.map(([key, value]) => [String(key), String(value)])
           : Object.entries(input).map(([key, value]) => [key, String(value)]);
   }
-  get(key) {
+  get(key: string) {
     return this.pairs.find((pair) => pair[0] === String(key))?.[1] ?? null;
   }
   toString() {
-    const encode = (value) =>
+    const encode = (value: string) =>
       encodeURIComponent(value)
         .replace(/%20/g, '+')
         .replace(/[!'()~]/g, (value) => '%' + value.charCodeAt(0).toString(16).toUpperCase());
@@ -33,7 +34,9 @@ export class URLSearchParams {
   }
 }
 export class URL extends ParseUrl {
-  constructor(value, base) {
+  search: string;
+  searchParams: URLSearchParams;
+  constructor(value: string, base?: string) {
     super(String(value), base ? String(base) : {});
     if (!this.protocol || (['http:', 'https:'].includes(this.protocol) && !this.hostname))
       throw new TypeError('Invalid URL.');
@@ -41,7 +44,7 @@ export class URL extends ParseUrl {
     this.searchParams = new URLSearchParams(this.search);
   }
 }
-export function decodeBase64(input) {
+export function decodeBase64(input: string) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   let bits = 0;
   let count = 0;

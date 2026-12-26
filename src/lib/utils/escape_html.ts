@@ -4,7 +4,7 @@
  * See LICENSE in the project root for license information.
  */
 
-export function escapeHtml(value) {
+export function escapeHtml(value: unknown) {
   if (value === null || value === undefined) return '';
   const str =
     typeof value === 'string'

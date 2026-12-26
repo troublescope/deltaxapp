@@ -1,7 +1,7 @@
 import { URL } from './url.js';
 import { fetch as platformFetch } from 'sdk';
 
-export function publicUrl(value) {
+export function publicUrl(value: string) {
   const url = new URL(value);
   const host = url.hostname
     .toLowerCase()
@@ -32,7 +32,10 @@ export function publicUrl(value) {
   return url.href;
 }
 // SDK bodies are async iterables, rather than browser ReadableStreams.
-export async function readBytes(body, maxBytes = 16 * 1024 * 1024) {
+export async function readBytes(
+  body: AsyncIterable<Uint8Array | ArrayBuffer>,
+  maxBytes = 16 * 1024 * 1024,
+) {
   const chunks = [];
   let length = 0;
   for await (const chunk of body) {
@@ -49,7 +52,13 @@ export async function readBytes(body, maxBytes = 16 * 1024 * 1024) {
   }
   return output;
 }
-export async function fetch(url, { maxBytes, ...options } = {}) {
+export async function fetch(
+  url: string,
+  {
+    maxBytes,
+    ...options
+  }: NonNullable<Parameters<typeof platformFetch>[1]> & { maxBytes?: number } = {},
+) {
   const response = await platformFetch(publicUrl(url), options);
   return {
     status: response.status,

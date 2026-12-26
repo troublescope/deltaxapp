@@ -1,16 +1,40 @@
 import { kv } from 'sdk';
 import { publicUrl } from './core/http.js';
 
+export interface Settings {
+  ownerId?: number;
+  greetings?: boolean;
+  dumpApiUrl?: string;
+  dumpApiSecret?: string;
+}
+function readSettings(value: unknown): Settings {
+  if (value === null) return {};
+  if (typeof value !== 'object') throw new Error('Invalid settings');
+  const settings: Settings = {};
+  if ('ownerId' in value && typeof value.ownerId === 'number') settings.ownerId = value.ownerId;
+  if ('greetings' in value && typeof value.greetings === 'boolean')
+    settings.greetings = value.greetings;
+  if ('dumpApiUrl' in value && typeof value.dumpApiUrl === 'string')
+    settings.dumpApiUrl = value.dumpApiUrl;
+  if ('dumpApiSecret' in value && typeof value.dumpApiSecret === 'string')
+    settings.dumpApiSecret = value.dumpApiSecret;
+  return settings;
+}
 export async function getConfig() {
-  return (await kv.get('settings:config')) || {};
+  return readSettings(await kv.get('settings:config'));
 }
 
 // Invoked through tasks/configure using the authenticated CLI; never an endpoint.
-export async function configure(input) {
+export async function configure(input: Record<string, unknown>) {
   const allowed = ['ownerId', 'greetings', 'dumpApiUrl', 'dumpApiSecret'];
   if (Object.keys(input).some((key) => !allowed.includes(key)))
     throw new Error('Unknown configuration field.');
-  if (input.ownerId !== undefined && (!Number.isSafeInteger(input.ownerId) || input.ownerId <= 0))
+  if (
+    input.ownerId !== undefined &&
+    (typeof input.ownerId !== 'number' ||
+      !Number.isSafeInteger(input.ownerId) ||
+      input.ownerId <= 0)
+  )
     throw new Error('ownerId must be a positive Telegram user ID.');
   if (input.greetings !== undefined && typeof input.greetings !== 'boolean')
     throw new Error('greetings must be true or false.');
@@ -34,7 +58,10 @@ export async function configure(input) {
   // CAS preserves simultaneous partial configuration updates.
   for (let attempt = 0; attempt < 5; attempt++) {
     const current = await kv.get('settings:config');
-    const next = { ...(current || {}), ...input };
+    const next: Record<string, unknown> = {
+      ...(typeof current === 'object' ? current : {}),
+      ...input,
+    };
     for (const key of Object.keys(next)) if (next[key] === null) delete next[key];
     if (Boolean(next.dumpApiUrl) !== Boolean(next.dumpApiSecret))
       throw new Error('Set or clear dumpApiUrl and dumpApiSecret together.');

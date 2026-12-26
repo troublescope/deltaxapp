@@ -4,11 +4,11 @@
  * See LICENSE in the project root for license information.
  */
 
-export function escapeRegex(str) {
+export function escapeRegex(str: string) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function formatCount(val) {
+export function formatCount(val: string | number) {
   const n = typeof val === 'string' ? parseFloat(val) : val;
   if (isNaN(n)) return String(val);
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -16,7 +16,7 @@ export function formatCount(val) {
   return String(n);
 }
 
-export function parseKNumber(str) {
+export function parseKNumber(str: string) {
   if (!str) return undefined;
   const cleaned = str.trim().toUpperCase();
   if (cleaned.endsWith('M')) {
@@ -31,7 +31,7 @@ export function parseKNumber(str) {
   return isNaN(n) ? undefined : n;
 }
 
-export function randomAlphaNumeric(len) {
+export function randomAlphaNumeric(len: number) {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let res = '';
   for (let i = 0; i < len; i++) {

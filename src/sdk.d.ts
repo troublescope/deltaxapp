@@ -1,0 +1,42 @@
+// tgcloud injects these modules at runtime. See docs/tgcloud-sdk.md.
+declare module 'sdk' {
+  import type { ApiMethods } from '@grammyjs/types';
+  export class InputFile {
+    constructor(bytes: Uint8Array, filename: string);
+  }
+  type Telegram = ApiMethods<InputFile>;
+  export const api: {
+    [K in keyof Telegram]: (...args: Parameters<Telegram[K]>) => Promise<ReturnType<Telegram[K]>>;
+  };
+  interface Store {
+    get(key: string): Promise<unknown>;
+    set(key: string, value: unknown, options?: { ttl: number }): Promise<boolean>;
+    compareAndSwap(key: string, current: unknown, next: unknown): Promise<{ ok: boolean }>;
+  }
+  export const kv: Store;
+  export const cache: Store;
+  export const tasks: { enqueue(name: string, input: object): Promise<unknown> };
+  export const db: {
+    get(query: import('sdk/db').Query): Promise<Record<string, unknown> | null>;
+    run(query: import('sdk/db').Query): Promise<unknown>;
+  };
+  export function fetch(
+    url: string,
+    options?: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array },
+  ): Promise<{
+    status: number;
+    statusText: string;
+    ok: boolean;
+    url: string;
+    headers: { get(name: string): string | null };
+    body: AsyncIterable<Uint8Array>;
+    json(): Promise<unknown>;
+    text(): Promise<string>;
+  }>;
+}
+declare module 'sdk/db' {
+  export interface Query {
+    readonly sql: string;
+  }
+  export function sql(strings: TemplateStringsArray, ...values: unknown[]): Query;
+}
