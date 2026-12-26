@@ -46,7 +46,7 @@ export function registry() {
 }
 
 async function botInfo() {
-  const hit = await cache.get('bot:info');
+  const hit = await cache.get('bot:info').catch(() => null);
   if (
     hit &&
     typeof hit === 'object' &&
@@ -57,7 +57,7 @@ async function botInfo() {
   )
     return { id: hit.id, username: hit.username };
   const me = await api.getMe();
-  await cache.set('bot:info', me, { ttl: 3600 });
+  await cache.set('bot:info', me, { ttl: 3600 }).catch(() => {});
   return me;
 }
 
@@ -103,6 +103,7 @@ async function context(event: Event, platformContext: PlatformContext = {}) {
   const pending: Promise<unknown>[] = [];
   const args: string[] = [];
   const guestState: { guest?: Guest } = {};
+  const isOwner = Boolean(env.OWNER_ID && from?.id === env.OWNER_ID && !message?.sender_chat);
   let answered = false;
   const ctx = {
     update: platformContext.update || { [kind]: payload },
@@ -117,7 +118,7 @@ async function context(event: Event, platformContext: PlatformContext = {}) {
     callbackQuery: callback,
     isGuest: Boolean(guest || inline || callback?.inline_message_id),
     isInline: Boolean(inline),
-    isOwner: Boolean(env.OWNER_ID && from?.id === env.OWNER_ID && !message?.sender_chat),
+    isOwner,
     api: telegram,
     db: documents,
     input: '',
@@ -125,9 +126,7 @@ async function context(event: Event, platformContext: PlatformContext = {}) {
     ...guestState,
     replyMsg: message?.reply_to_message,
     modules: modules.map((module) => {
-      const commands = module.commands.filter(
-        (command) => !command.ownerOnly || (env.OWNER_ID && from?.id === env.OWNER_ID),
-      );
+      const commands = module.commands.filter((command) => !command.ownerOnly || isOwner);
       return {
         id: module.id,
         name: module.name,
@@ -244,6 +243,8 @@ export async function handleMessage(
       ]
 ) {
   if (message.from?.is_bot && (kind === 'inline_query' || !message.guest_bot_caller_user)) return;
+  if (kind === 'message' && !message.text && !message.caption && !message.new_chat_members?.length)
+    return;
   const { ctx, modules } = await context(
     kind === 'inline_query' ? { kind, payload: message } : { kind, payload: message },
     platformContext,
@@ -268,7 +269,10 @@ export async function handleMessage(
     }
     const text = message.text || (kind === 'inline_query' ? '' : message.caption) || '';
     const parsed = parseCommand(text, ctx.prefix, ctx.me.username);
-    if (parsed.ignored) return;
+    if (parsed.ignored) {
+      if (ctx.isInline) await ctx.answerGuestQuery([]);
+      return;
+    }
     if (parsed.command !== undefined) {
       const command = modules
         .flatMap((module) => module.commands)
@@ -300,7 +304,10 @@ export async function handleMessage(
     }
     if (parsed.text === undefined) return;
     // Respect the selected prefix, including in URL-containing command-like text.
-    if (ctx.prefix !== '/' && new RegExp(`^(?:/|!|\\.)[a-z]`, 'i').test(parsed.text)) return;
+    if (ctx.prefix !== '/' && new RegExp(`^(?:/|!|\\.)[a-z]`, 'i').test(parsed.text)) {
+      if (ctx.isInline) await ctx.answerGuestQuery([]);
+      return;
+    }
     if (ctx.isGuest) {
       const detected = findSupportedUrl(parsed.text);
       ctx.guest = detected ? { kind: 'url', ...detected } : { kind: 'none' };

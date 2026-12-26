@@ -107,7 +107,7 @@ function getRandomIndex() {
 
 function resolveResolutionSuffix(resolution = '1920') {
   const trimmed = resolution.trim();
-  const found = BING_RESOLUTIONS[trimmed] || BING_RESOLUTIONS[trimmed.toUpperCase()];
+  const found = Object.hasOwn(BING_RESOLUTIONS, trimmed) ? BING_RESOLUTIONS[trimmed] : undefined;
   if (found) return found;
   return '1920x1080.jpg';
 }
@@ -216,7 +216,7 @@ function parseWallpaperArgs(args: string[]) {
       Object.hasOwn(BING_RESOLUTIONS, raw) ||
       Object.hasOwn(BING_RESOLUTIONS, lower)
     ) {
-      result.resolution = raw;
+      result.resolution = lower;
       continue;
     }
 

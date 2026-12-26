@@ -15,6 +15,7 @@ export interface MediaItem {
   height?: number;
 }
 export function chunkMediaItems<T>(items: T[], size = 10) {
+  if (!Number.isSafeInteger(size) || size < 1) throw new RangeError('Invalid album size');
   const chunks = [];
   for (let i = 0; i < items.length; i += size) {
     chunks.push(items.slice(i, i + size));
@@ -76,7 +77,13 @@ export function buildGuestMediaContainer(items: MediaItem[]) {
 /** Truncates text to conform to Telegram's 1024-character caption limit. */
 export function truncateCaption(caption: string, maxLen = 1024, overhead = 0) {
   if (!caption) return '';
-  const available = Math.max(100, maxLen - overhead);
+  const available = Math.max(0, maxLen - overhead);
   if (caption.length <= available) return caption;
-  return caption.slice(0, available).trimEnd() + '...';
+  if (available < 4) return '.'.repeat(available);
+  return (
+    caption
+      .slice(0, available - 3)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trimEnd() + '...'
+  );
 }

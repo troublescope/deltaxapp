@@ -9,12 +9,12 @@
     "typescript": "^7.1.2"
   },
   "scripts": {
-    "deploy": "npm run check && npm test && tgcloud push",
+    "deploy": "npm test && node scripts/check.mjs && tgcloud push",
     "status": "npm run build && tgcloud status",
     "run": "npm run build && tgcloud run",
     "test": "npm run build:dump-api && node --import ./tests/setup.mjs --test tests/*.test.mjs",
     "check": "npm run build && node scripts/check.mjs",
-    "migrate": "tgcloud migrate --safe",
+    "migrate": "npm run build && tgcloud migrate --safe",
     "build:dump-api": "npm run build && node scripts/build-dump-api.mjs",
     "build": "tsc && node scripts/build.mjs",
     "typecheck": "tsc --noEmit"

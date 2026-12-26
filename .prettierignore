@@ -1,6 +1,8 @@
 node_modules/
 .tgcloud/
-tgcloud/lib/vendor/
+tgcloud/
+dist/
+src/lib/vendor/*.js
 package-lock.json
 AGENTS.md
 docs/tgcloud-sdk.md

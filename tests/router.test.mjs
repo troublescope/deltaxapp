@@ -333,3 +333,36 @@ test('X picks the highest bitrate MP4 and ignores incompatible formats', async (
   await handleMessage('message', message('/dl https://x.com/foo/status/123'));
   assert.equal(calls.at(-1).params.video, 'https://example.com/high');
 });
+
+test('X fails over directly to the second public media provider', async () => {
+  const hosts = [];
+  globalThis.testFetch = async (url) => {
+    hosts.push(new URL(url).hostname);
+    return hosts.length === 1
+      ? new Response('', { status: 503 })
+      : Response.json({ mediaURLs: ['https://example.com/image.jpg'] });
+  };
+  await handleMessage('message', message('/dl https://x.com/foo/status/123'));
+  assert.deepEqual(hosts, ['api.fxtwitter.com', 'api.vxtwitter.com']);
+  assert.equal(calls.at(-1).params.photo, 'https://example.com/image.jpg');
+});
+
+test('non-text updates avoid bot lookup and ignored inline commands get an empty answer', async () => {
+  await handleMessage('message', message(''));
+  assert.equal(calls.length, 0);
+  await handleMessage('inline_query', {
+    id: 'q',
+    from: { id: 10 },
+    query: '/ping@otherbot',
+    text: '/ping@otherbot',
+  });
+  assert.equal(calls.at(-1).method, 'answerInlineQuery');
+  assert.deepEqual(calls.at(-1).params.results, []);
+});
+
+test('media helpers respect the caption budget at emoji boundaries and reject zero chunks', async () => {
+  const { truncateCaption, chunkMediaItems } = await import('../tgcloud/lib/utils/media.js');
+  assert.equal(truncateCaption('a😀12345', 5), 'a...');
+  assert.equal(truncateCaption('abcdef', 5, 5), '');
+  assert.throws(() => chunkMediaItems([1], 0), RangeError);
+});

@@ -1,14 +1,15 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 // Only stage current inputs. Keep JS (including vendored libraries) byte-for-byte intact.
 const files = new Map();
 for (const file of readdirSync('src', { recursive: true, withFileTypes: true })) {
   if (!file.isFile() || file.name.endsWith('.d.ts')) continue;
   const source = join(file.parentPath, file.name);
-  const output = source.replace(/^src\//, 'tgcloud/').replace(/\.ts$/, '.js');
+  const modulePath = relative('src', source).replace(/\.ts$/, '.js');
+  const output = join('tgcloud', modulePath);
   if (files.has(output)) throw new Error(`Duplicate module: ${output}`);
-  files.set(output, source.endsWith('.ts') ? output.replace(/^tgcloud\//, 'dist/') : source);
+  files.set(output, source.endsWith('.ts') ? join('dist', modulePath) : source);
 }
 if (existsSync('tgcloud') && !existsSync('tgcloud/.generated')) {
   throw new Error('Move the existing non-generated tgcloud directory aside before building.');

@@ -20,6 +20,12 @@ handler, Hono, grammY runtime dependency, or socket bypass. The Vercel extractio
 API was added on December 23, 2026 to move image reconstruction and document
 uploads out of tgcloud when configured.
 
+## TypeScript build and provider changes
+
+- `src/` contains the bot source. `npm run build` compiles it for ES2022 and stages only current modules and vendor files under `tgcloud/`. The Node scripts, Vercel adapter, test harness and third-party libraries remain JavaScript. `@grammyjs/types` is a development dependency. The platform SDK declarations describe the subset used by this bot.
+- X downloads use FxTwitter and VxTwitter. The former embedded bearer credential and guest API path have been removed. Results depend on the two public providers.
+- Private wallpaper browsing uses Telegram's [callback buttons](https://core.telegram.org/bots/api#inlinekeyboardbutton) and [editMessageMedia](https://core.telegram.org/bots/api#editmessagemedia). The router acknowledges taps before fetching the image. Buttons encode a known market, resolution and day index; the archive is relative to the day of the tap.
+
 ## Runtime changes
 
 - tgcloud handlers receive Telegram payloads and pass them to the shared router.

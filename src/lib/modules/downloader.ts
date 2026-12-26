@@ -1,4 +1,3 @@
-import { isRecord as record } from '../core/json.js';
 import type { BotContext } from '../router.js';
 import type { MediaItem } from '../utils/media.js';
 import { InlineKeyboard } from '../core/telegram.js';
@@ -12,7 +11,6 @@ import {
   chunkMediaItems,
   createTelegramAlbum,
   truncateCaption,
-  findSupportedUrl,
   extractMedia,
   extractDownloadTarget,
   isGuestMode,
@@ -26,41 +24,6 @@ interface Download {
   author?: { username?: string; name?: string };
   isLiveStream?: boolean;
   stats?: Partial<Record<'views' | 'likes' | 'comments' | 'shares', number>>;
-}
-function readDownload(value: unknown): Download | null {
-  if (!record(value) || !Array.isArray(value.items)) return null;
-  const items: MediaItem[] = [];
-  for (const item of value.items) {
-    if (
-      !record(item) ||
-      (item.type !== 'photo' && item.type !== 'video') ||
-      typeof item.url !== 'string' ||
-      !/^https?:\/\//i.test(item.url)
-    )
-      continue;
-    items.push({
-      type: item.type,
-      url: item.url,
-      thumbnailUrl: typeof item.thumbnailUrl === 'string' ? item.thumbnailUrl : undefined,
-    });
-  }
-  const stats: Download['stats'] = {};
-  if (record(value.stats))
-    for (const key of ['views', 'likes', 'comments', 'shares'] as const) {
-      const n = value.stats[key];
-      if (typeof n === 'number') stats[key] = n;
-    }
-  const author = record(value.author) ? value.author : {};
-  return {
-    items,
-    stats,
-    isLiveStream: value.isLiveStream === true,
-    caption: typeof value.caption === 'string' ? value.caption : undefined,
-    author: {
-      username: typeof author.username === 'string' ? author.username : undefined,
-      name: typeof author.name === 'string' ? author.name : undefined,
-    },
-  };
 }
 /**
  * DownloaderModule handles media extraction and downloads for Instagram, TikTok, and X.
@@ -107,18 +70,6 @@ export class DownloaderModule extends BaseModule {
       },
     );
 
-    this.on('message:text', async (ctx) => {
-      if (ctx.chat?.type === 'private') {
-        const text = ctx.message?.text || '';
-        if (text.startsWith('/')) return;
-
-        const detected = findSupportedUrl(text);
-        if (detected) {
-          await this.handleDownload(ctx, detected.url, detected.platform);
-        }
-      }
-    });
-
     this.on('guest_message:text', async (ctx) => {
       if (ctx.guest?.kind === 'url') {
         await this.handleDownload(ctx, ctx.guest.url, ctx.guest.platform);
@@ -146,7 +97,12 @@ export class DownloaderModule extends BaseModule {
 
     let result: Download | null = null;
     try {
-      result = readDownload(await extractMedia(url));
+      const download: Download | null = await extractMedia(url);
+      if (download)
+        result = {
+          ...download,
+          items: download.items.filter((item) => /^https?:\/\//i.test(item.url)),
+        };
     } catch (err) {
       logger.error({ err, platform }, 'failed to extract media');
     }

@@ -1,5 +1,9 @@
 import type { Manifest } from '../utils/extractors/payload.js';
 import { isRecord } from './json.js';
+import { db } from 'sdk';
+import { sql } from 'sdk/db';
+import { getConfig } from '../config.js';
+
 export interface DumpSession {
   id: string;
   createdAt: number;
@@ -43,9 +47,6 @@ function validSession(value: unknown): value is DumpSession {
     )
   );
 }
-import { db } from 'sdk';
-import { sql } from 'sdk/db';
-import { getConfig } from '../config.js';
 
 export async function environment() {
   const config = await getConfig();
