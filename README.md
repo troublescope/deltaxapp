@@ -26,6 +26,8 @@ Delta runs on Telegram Serverless. Six of the seven modules from [DeltaUniverse/
 | `/ping`                                          | Telegram API latency; `/p` is an alias                            |
 | `/setprefix <prefix>`                            | Change the prefix; requires a configured owner                    |
 
+In private chats, use **Older** and **Newer** below a wallpaper to browse the last eight days in place. Your market and resolution stay selected. For example, `/wallpaper jp 1080` opens Japan’s daily image at 1920×1080. Bing metadata is cached for five minutes per market and day.
+
 In private chats, sending a supported post link also downloads it. Commands can
 use links in replied messages. In groups, use `/command@deltaxapp` or mention the
 bot before the command. Standard inline queries and guest messages are supported;

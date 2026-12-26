@@ -213,3 +213,57 @@ test('guest downloads never send chat actions into the source chat', async () =>
   assert.equal(calls.at(-1).method, 'answerGuestQuery');
   assert.ok(!calls.some((c) => c.method === 'sendChatAction'));
 });
+
+test('private wallpaper browsing edits in place, preserves market and size, and reuses metadata', async () => {
+  const requests = [];
+  globalThis.testFetch = async (url) => {
+    const params = new URL(url).searchParams;
+    requests.push([params.get('idx'), params.get('mkt')]);
+    return Response.json({ images: [{ urlbase: `/th?id=OHR.Day${params.get('idx')}` }] });
+  };
+  await handleMessage('message', message('/wallpaper jp 1080'));
+  const photo = calls.at(-1).params;
+  assert.match(photo.photo, /Day0_1920x1080.jpg$/);
+  const buttons = (reply) =>
+    reply.reply_markup.inline_keyboard.flat().filter((b) => b.callback_data);
+  const [older] = buttons(photo);
+  assert.equal(buttons(photo).length, 1);
+  const tap = (data) =>
+    handleCallback({ id: 'wall', message: message(''), from: { id: 10 }, data });
+  await tap(older.callback_data);
+  assert.equal(calls.at(-1).method, 'editMessageMedia');
+  const edit = calls.at(-1).params;
+  assert.equal(edit.message_id, 1);
+  assert.match(edit.media.media, /Day1_1920x1080.jpg$/);
+  await tap(buttons(edit)[1].callback_data);
+  assert.deepEqual(requests, [
+    ['0', 'ja-JP'],
+    ['1', 'ja-JP'],
+  ]);
+  assert.match(calls.at(-1).params.media.media, /Day0_1920x1080.jpg$/);
+  await tap('wall:ja-JP:1080:7');
+  assert.equal(buttons(calls.at(-1).params).length, 1);
+});
+
+test('wallpaper callbacks reject invalid inputs and shared chats before fetching', async () => {
+  let requests = 0;
+  globalThis.testFetch = async () => {
+    requests++;
+    throw new Error('unexpected');
+  };
+  for (const [data, type] of [
+    ['wall:uk:1080:1', 'private'],
+    ['wall:en-US:constructor:1', 'private'],
+    ['wall:en-US:1080:8', 'private'],
+    ['wall:en-US:1080:1', 'group'],
+  ]) {
+    await handleCallback({
+      id: 'wall',
+      data,
+      from: { id: 10 },
+      message: { ...message(''), chat: { id: 10, type } },
+    });
+  }
+  assert.equal(requests, 0);
+  assert.equal(calls.filter((c) => c.method === 'answerCallbackQuery').length, 4);
+});

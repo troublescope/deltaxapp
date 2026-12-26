@@ -1,3 +1,4 @@
+import { api, cache } from 'sdk';
 import { fetch } from '../core/http.js';
 /**
  * Copyright (c) 2026 Deltax App
@@ -13,7 +14,8 @@ import { getChatId, isGuestMode, logger, statusLine } from '../utils/index.js';
 const BING_BASE_URL = 'https://www.bing.com';
 const BING_API_URL = 'https://www.bing.com/HPImageArchive.aspx?format=js';
 
-const BING_RESOLUTIONS = {
+const BING_RESOLUTIONS: Record<string, string> = {
+  1080: '1920x1080.jpg',
   1366: '1366x768.jpg',
   1920: '1920x1080.jpg',
   3840: 'UHD.jpg',
@@ -59,7 +61,7 @@ const BING_MARKETS = [
 /**
  * Friendly market aliases mapping country codes/names to Bing markets.
  */
-const MARKET_ALIASES = {
+const MARKET_ALIASES: Record<string, string> = {
   us: 'en-US',
   usa: 'en-US',
   cn: 'zh-CN',
@@ -93,15 +95,10 @@ const MARKET_ALIASES = {
   world: 'en-ROW',
 };
 
-function resolveMarketAlias(val) {
+function resolveMarketAlias(val: string) {
   const lower = val.toLowerCase();
-  if (MARKET_ALIASES[lower]) return MARKET_ALIASES[lower];
+  if (Object.hasOwn(MARKET_ALIASES, lower)) return MARKET_ALIASES[lower];
   return BING_MARKETS.find((m) => m.toLowerCase() === lower);
-}
-
-function getRandomMarket() {
-  const idx = Math.floor(Math.random() * BING_MARKETS.length);
-  return BING_MARKETS[idx];
 }
 
 function getRandomIndex() {
@@ -115,24 +112,35 @@ function resolveResolutionSuffix(resolution = '1920') {
   return '1920x1080.jpg';
 }
 
-async function fetchBingWallpaper(options = {}) {
-  let targetIndex;
-  if (options.index === 'random' || options.index === undefined || options.index === null) {
-    targetIndex = options.index === 'random' ? getRandomIndex() : 0;
-  } else {
-    const parsed =
-      typeof options.index === 'number' ? options.index : parseInt(String(options.index), 10);
-    targetIndex = isNaN(parsed) || parsed < 0 ? 0 : Math.min(parsed, 7);
-  }
-
-  let market = options.mkt?.trim() || 'en-US';
-  if (market.toLowerCase() === 'random') {
-    market = getRandomMarket();
-  }
-
-  const suffix = resolveResolutionSuffix(options.resolution || '1920');
-  const apiUrl = `${BING_API_URL}&idx=${targetIndex}&n=1&mkt=${encodeURIComponent(market)}`;
-
+interface WallpaperOptions {
+  index?: number | 'random';
+  mkt?: string;
+  resolution?: string;
+}
+function parseImage(value: unknown) {
+  if (!value || typeof value !== 'object') return null;
+  const urlbase = 'urlbase' in value && typeof value.urlbase === 'string' ? value.urlbase : '';
+  const url = 'url' in value && typeof value.url === 'string' ? value.url : '';
+  if (!/^\/(?!\/)/.test(urlbase || url)) return null;
+  return {
+    urlbase,
+    url,
+    startdate: 'startdate' in value && typeof value.startdate === 'string' ? value.startdate : '',
+    title: 'title' in value && typeof value.title === 'string' ? value.title : '',
+    copyright: 'copyright' in value && typeof value.copyright === 'string' ? value.copyright : '',
+    copyrightlink:
+      'copyrightlink' in value &&
+      typeof value.copyrightlink === 'string' &&
+      /^https?:\/\//i.test(value.copyrightlink)
+        ? value.copyrightlink
+        : '',
+  };
+}
+async function loadImage(market: string, index: number) {
+  const key = `bing:v1:${market}:${index}`;
+  const cached = parseImage(await cache.get(key).catch(() => null));
+  if (cached) return cached;
+  const apiUrl = `${BING_API_URL}&idx=${index}&n=1&mkt=${encodeURIComponent(market)}`;
   const res = await fetch(apiUrl, {
     headers: {
       'User-Agent':
@@ -147,18 +155,30 @@ async function fetchBingWallpaper(options = {}) {
 
   const data = await res.json();
 
-  const image = data?.images?.[0];
+  const image = parseImage(
+    data && typeof data === 'object' && 'images' in data && Array.isArray(data.images)
+      ? data.images[0]
+      : null,
+  );
   if (!image) {
     throw new Error('No wallpaper images found in Bing response');
   }
 
+  await cache.set(key, image, { ttl: 300 }).catch(() => {});
+  return image;
+}
+async function fetchBingWallpaper(options: WallpaperOptions) {
+  const market = options.mkt ?? 'en-US';
+  const targetIndex = options.index === 'random' ? getRandomIndex() : (options.index ?? 0);
+  const suffix = resolveResolutionSuffix(options.resolution ?? 'UHD');
+  const image = await loadImage(market, targetIndex);
   const base = image.urlbase ? `${BING_BASE_URL}${image.urlbase}` : null;
   const finalUrl = base ? `${base}_${suffix}` : image.url ? `${BING_BASE_URL}${image.url}` : '';
   const uhdUrl = base ? `${base}_UHD.jpg` : finalUrl;
 
   return {
     start_date: image.startdate || '',
-    end_date: image.enddate || '',
+
     url: finalUrl,
     uhd_url: uhdUrl,
     copyright: image.copyright || '',
@@ -172,8 +192,8 @@ async function fetchBingWallpaper(options = {}) {
 /**
  * Parses user arguments for resolution, market, and archive index.
  */
-function parseWallpaperArgs(args) {
-  const result = {};
+function parseWallpaperArgs(args: string[]) {
+  const result: WallpaperOptions = {};
 
   for (const arg of args) {
     const raw = arg.trim();
@@ -193,8 +213,8 @@ function parseWallpaperArgs(args) {
       lower === '4k' ||
       lower === '1920' ||
       lower === '1366' ||
-      BING_RESOLUTIONS[raw] ||
-      BING_RESOLUTIONS[lower]
+      Object.hasOwn(BING_RESOLUTIONS, raw) ||
+      Object.hasOwn(BING_RESOLUTIONS, lower)
     ) {
       result.resolution = raw;
       continue;
@@ -224,6 +244,39 @@ function parseWallpaperArgs(args) {
   return result;
 }
 
+function wallpaperView(
+  data: Awaited<ReturnType<typeof fetchBingWallpaper>>,
+  resolution = 'UHD',
+  browse = false,
+) {
+  const formattedDate = data.start_date
+    ? `${data.start_date.slice(0, 4)}-${data.start_date.slice(4, 6)}-${data.start_date.slice(6, 8)}`
+    : '';
+
+  const caption =
+    `<b>${escapeHtml(data.title)}</b>\n\n` +
+    `<blockquote expandable>` +
+    (data.copyright ? `Credit: ${escapeHtml(data.copyright)}\n` : '') +
+    (formattedDate ? `Date: <code>${escapeHtml(formattedDate)}</code>\n` : '') +
+    `Region: <code>${escapeHtml(data.market)}</code>` +
+    `</blockquote>`;
+
+  const downloadUrl = data.uhd_url || data.url;
+  const downloadLabel = 'Download wallpaper';
+  const keyboard = new InlineKeyboard()
+    .url(downloadLabel, downloadUrl)
+    .row()
+    .url('Bing story', data.copyright_link);
+
+  if (browse) {
+    const button = (label: string, index: number) =>
+      keyboard.text(label, `wall:${data.market}:${resolution}:${index}`);
+    keyboard.row();
+    if (data.index < 7) button('‹ Older', data.index + 1);
+    if (data.index > 0) button('Newer ›', data.index - 1);
+  }
+  return { caption, keyboard, downloadUrl, downloadLabel };
+}
 /**
  * WallpaperModule delivers daily Bing wallpapers with high-resolution 4K/UHD support.
  * Registers /bing and /wallpaper commands.
@@ -235,6 +288,31 @@ export class WallpaperModule extends BaseModule {
   version = '1.0.0';
 
   setup() {
+    this.callbackQuery(/^wall:[a-zA-Z-]+:[a-zA-Z0-9]+:[0-7]$/, async (ctx) => {
+      const message = ctx.callbackQuery?.message;
+      if (
+        !message ||
+        message.chat.type !== 'private' ||
+        !message.message_id ||
+        !ctx.callbackQuery?.data
+      )
+        return;
+      const [, mkt, resolution, day] = ctx.callbackQuery.data.split(':');
+      if (!BING_MARKETS.includes(mkt) || !Object.hasOwn(BING_RESOLUTIONS, resolution)) return;
+      try {
+        const data = await fetchBingWallpaper({ mkt, resolution, index: Number(day) });
+        const { caption, keyboard } = wallpaperView(data, resolution, true);
+        await api.editMessageMedia({
+          chat_id: message.chat.id,
+          message_id: message.message_id,
+          media: { type: 'photo', media: data.url, caption, parse_mode: 'HTML' },
+          reply_markup: keyboard.toJSON(),
+        });
+      } catch (error) {
+        if (!String(error).includes('message is not modified'))
+          await ctx.respond('Could not change the wallpaper. Please try again.');
+      }
+    });
     this.command(
       ['wallpaper', 'bing'],
       async (ctx) => {
@@ -263,25 +341,11 @@ export class WallpaperModule extends BaseModule {
           return;
         }
 
-        const formattedDate = data.start_date
-          ? `${data.start_date.slice(0, 4)}-${data.start_date.slice(4, 6)}-${data.start_date.slice(6, 8)}`
-          : '';
-
-        const caption =
-          `<b>${escapeHtml(data.title)}</b>\n\n` +
-          `<blockquote expandable>` +
-          (data.copyright ? `Credit: ${escapeHtml(data.copyright)}\n` : '') +
-          (formattedDate ? `Date: <code>${escapeHtml(formattedDate)}</code>\n` : '') +
-          `Region: <code>${escapeHtml(data.market)}</code>` +
-          `</blockquote>`;
-
-        const downloadUrl = data.uhd_url || data.url;
-        const downloadLabel = 'Download wallpaper';
-        const keyboard = new InlineKeyboard()
-          .url(downloadLabel, downloadUrl)
-          .row()
-          .url('Bing story', data.copyright_link);
-
+        const { caption, keyboard, downloadUrl, downloadLabel } = wallpaperView(
+          data,
+          options.resolution,
+          ctx.chat?.type === 'private' && !guestMode,
+        );
         if (guestMode) {
           await ctx
             .answerGuestQuery({
@@ -334,7 +398,7 @@ export class WallpaperModule extends BaseModule {
             `<a href="${escapeHtml(downloadUrl)}">${downloadLabel}</a>\n` +
             `<a href="${escapeHtml(data.copyright_link)}">Bing story</a>`;
 
-          await ctx.respond(fallbackText, { reply_markup: keyboard });
+          await ctx.respond(fallbackText, { reply_markup: wallpaperView(data).keyboard });
         }
       },
       {

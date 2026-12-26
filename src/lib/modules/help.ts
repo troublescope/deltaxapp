@@ -67,6 +67,8 @@ export function renderModuleHelp(mod: ModuleInfo, prefix = '/', page = 1, isGues
   text += [...groups]
     .map(([description, commands]) => `${commands.join(', ')}\n${escapeHtml(description)}`)
     .join('\n\n');
+  if (mod.id === 'wallpaper')
+    text += '\n\nIn private chats, use Older and Newer to browse the last eight days.';
   if (examples[mod.id])
     text += `\n\nExample: <code>${escapeHtml(prefix + examples[mod.id])}</code>`;
   const keyboard = new InlineKeyboard().text('‹ Commands', `help:page:${page}`);
