@@ -7,14 +7,28 @@ import { extractTargetUrl, logger, statusLine } from '../utils/index.js';
 /**
  * Resolves a high-quality direct screenshot image URL via Microlink with Thum.io fallback
  */
-async function resolveScreenshotUrl(targetUrl) {
+async function resolveScreenshotUrl(targetUrl: string) {
   try {
     const res = await fetch(
       `https://api.microlink.io?url=${encodeURIComponent(targetUrl)}&screenshot=true&meta=false`,
     );
     if (res.ok) {
       const data = await res.json();
-      if (data?.status === 'success' && data.data?.screenshot?.url) {
+      if (
+        data &&
+        typeof data === 'object' &&
+        'status' in data &&
+        data.status === 'success' &&
+        'data' in data &&
+        data.data &&
+        typeof data.data === 'object' &&
+        'screenshot' in data.data &&
+        data.data.screenshot &&
+        typeof data.data.screenshot === 'object' &&
+        'url' in data.data.screenshot &&
+        typeof data.data.screenshot.url === 'string' &&
+        data.data.screenshot.url
+      ) {
         return data.data.screenshot.url;
       }
     }
@@ -164,7 +178,6 @@ export class WebModule extends BaseModule {
         }
 
         await PrefixService.setBotPrefix(ctx.env, newPrefix);
-        await PrefixService.setGuestPrefix(ctx.env, newPrefix);
 
         const prefix = escapeHtml(newPrefix);
         const username = escapeHtml(ctx.me?.username || 'deltaxapp');

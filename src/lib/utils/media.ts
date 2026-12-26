@@ -7,7 +7,12 @@
 import { escapeHtml } from '../html.js';
 
 /** Splits an array into chunks of a given maximum size (Telegram albums limit: 10). */
-export function chunkMediaItems(items, size = 10) {
+export interface MediaItem {
+  type: 'photo' | 'video';
+  url: string;
+  thumbnailUrl?: string;
+}
+export function chunkMediaItems<T>(items: T[], size = 10) {
   const chunks = [];
   for (let i = 0; i < items.length; i += size) {
     chunks.push(items.slice(i, i + size));
@@ -16,24 +21,24 @@ export function chunkMediaItems(items, size = 10) {
 }
 
 /** Telegram sendMediaGroup only displays caption when set on the first item. */
-export function createTelegramAlbum(items, caption, includeCaption = true) {
+export function createTelegramAlbum(items: MediaItem[], caption: string, includeCaption = true) {
   return items.map((item, idx) => {
     const isFirst = includeCaption && idx === 0;
     if (item.type === 'video') {
       const videoMedia = {
-        type: 'video',
+        type: 'video' as const,
         media: item.url,
         caption: isFirst ? caption : undefined,
-        parse_mode: isFirst && caption ? 'HTML' : undefined,
+        parse_mode: isFirst && caption ? ('HTML' as const) : undefined,
       };
       return videoMedia;
     }
 
     const photoMedia = {
-      type: 'photo',
+      type: 'photo' as const,
       media: item.url,
       caption: isFirst ? caption : undefined,
-      parse_mode: isFirst && caption ? 'HTML' : undefined,
+      parse_mode: isFirst && caption ? ('HTML' as const) : undefined,
     };
     return photoMedia;
   });
@@ -44,7 +49,7 @@ export function createTelegramAlbum(items, caption, includeCaption = true) {
  * Single item -> `<figure><img ...></figure>` or `<figure><video ...></figure>`
  * Multi item  -> `<tg-slideshow>...</tg-slideshow>`
  */
-export function buildGuestMediaContainer(items) {
+export function buildGuestMediaContainer(items: MediaItem[]) {
   if (items.length === 0) return '';
 
   if (items.length === 1) {
@@ -67,7 +72,7 @@ export function buildGuestMediaContainer(items) {
 }
 
 /** Truncates text to conform to Telegram's 1024-character caption limit. */
-export function truncateCaption(caption, maxLen = 1024, overhead = 0) {
+export function truncateCaption(caption: string, maxLen = 1024, overhead = 0) {
   if (!caption) return '';
   const available = Math.max(100, maxLen - overhead);
   if (caption.length <= available) return caption;

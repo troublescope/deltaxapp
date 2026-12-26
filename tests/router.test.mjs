@@ -192,3 +192,24 @@ test('disabled greetings stay quiet', async () => {
   });
   assert.ok(!calls.some((c) => c.method === 'sendMessage'));
 });
+
+test('ping replies once, and never reports failed calls as successful latency', async () => {
+  await handleMessage('message', message('/ping'));
+  assert.equal(calls.filter((c) => c.method === 'sendMessage').length, 1);
+  assert.match(calls.at(-1).params.text, /latency: <code>\d+ ms/);
+  globalThis.testApi = async (method) => {
+    if (method === 'getMe') throw new Error('offline');
+  };
+  await handleMessage('message', message('/p'));
+  assert.match(calls.at(-1).params.text, /request failed/);
+});
+
+test('guest downloads never send chat actions into the source chat', async () => {
+  globalThis.testFetch = async () => twitterResponse(1);
+  await handleMessage('guest_message', {
+    ...message('https://x.com/someone/status/123'),
+    guest_query_id: 'g',
+  });
+  assert.equal(calls.at(-1).method, 'answerGuestQuery');
+  assert.ok(!calls.some((c) => c.method === 'sendChatAction'));
+});

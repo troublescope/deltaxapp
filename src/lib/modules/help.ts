@@ -2,12 +2,15 @@ import { BaseModule } from '../core/index.js';
 import { InlineKeyboard } from '../core/telegram.js';
 import { escapeHtml } from '../html.js';
 
+import type { ModuleInfo } from '../router.js';
+type MenuItem = Pick<ModuleInfo, 'id' | 'name'>;
 export const HELP_PAGE_SIZE = 6;
-export function filterHelpModules(modules) {
+export function filterHelpModules(modules: MenuItem[]) {
   return modules.filter((mod) => mod.id !== 'help');
 }
-const sorted = (modules) => filterHelpModules(modules).sort((a, b) => a.name.localeCompare(b.name));
-export function buildHelpKeyboard(modules, page = 1, isGuest = false) {
+const sorted = (modules: MenuItem[]) =>
+  filterHelpModules(modules).sort((a, b) => a.name.localeCompare(b.name));
+export function buildHelpKeyboard(modules: MenuItem[], page = 1, isGuest = false) {
   const all = sorted(modules);
   const pages = Math.max(1, Math.ceil(all.length / HELP_PAGE_SIZE));
   page = Math.max(1, Math.min(page, pages));
@@ -26,7 +29,7 @@ export function buildHelpKeyboard(modules, page = 1, isGuest = false) {
   if (!isGuest) keyboard.text('Close', 'help:close');
   return keyboard;
 }
-export function renderHelpMainMenu(modules, page = 1, prefix = '/', isGuest = false) {
+export function renderHelpMainMenu(modules: MenuItem[], page = 1, prefix = '/', isGuest = false) {
   const p = escapeHtml(prefix);
   return {
     text:
@@ -42,7 +45,7 @@ export function renderHelpMainMenu(modules, page = 1, prefix = '/', isGuest = fa
     keyboard: buildHelpKeyboard(modules, page, isGuest),
   };
 }
-const examples = {
+const examples: Record<string, string> = {
   downloader: 'dl https://www.instagram.com/p/POST_ID/',
   dump: 'dump boot vendor_boot https://example.com/ota.zip',
   ping: 'ping',
@@ -50,8 +53,8 @@ const examples = {
   wallpaper: 'wallpaper random jp 4k',
   web: 'ss example.com',
 };
-export function renderModuleHelp(mod, prefix = '/', page = 1, isGuest = false) {
-  const groups = new Map();
+export function renderModuleHelp(mod: ModuleInfo, prefix = '/', page = 1, isGuest = false) {
+  const groups = new Map<string, string[]>();
   for (const detail of mod.commandDetails || []) {
     const key = detail.description || '';
     const commands = groups.get(key) || [];
@@ -93,6 +96,7 @@ export class HelpModule extends BaseModule {
       { description: 'Show commands and examples', usage: '[module]' },
     );
     this.callbackQuery(/^help:(main|page:\d+|mod:[a-z]+:\d+|close|noop:\d+:\d+)$/, async (ctx) => {
+      if (!ctx.callbackQuery?.data) return;
       const data = ctx.callbackQuery.data;
       if (data === 'help:close') {
         if (ctx.callbackQuery.inline_message_id)

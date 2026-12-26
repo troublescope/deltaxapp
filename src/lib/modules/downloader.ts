@@ -1,3 +1,5 @@
+import type { BotContext } from '../router.js';
+import type { MediaItem } from '../utils/media.js';
 import { InlineKeyboard } from '../core/telegram.js';
 import { BaseModule } from '../core/index.js';
 import { escapeHtml, stripHtml, unescapeHtml } from '../html.js';
@@ -17,6 +19,51 @@ import {
   logger,
 } from '../utils/index.js';
 
+interface Download {
+  items: MediaItem[];
+  caption?: string;
+  author?: { username?: string; name?: string };
+  isLiveStream?: boolean;
+  stats?: Partial<Record<'views' | 'likes' | 'comments' | 'shares', number>>;
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+function readDownload(value: unknown): Download | null {
+  if (!record(value) || !Array.isArray(value.items)) return null;
+  const items: MediaItem[] = [];
+  for (const item of value.items) {
+    if (
+      !record(item) ||
+      (item.type !== 'photo' && item.type !== 'video') ||
+      typeof item.url !== 'string' ||
+      !/^https?:\/\//i.test(item.url)
+    )
+      continue;
+    items.push({
+      type: item.type,
+      url: item.url,
+      thumbnailUrl: typeof item.thumbnailUrl === 'string' ? item.thumbnailUrl : undefined,
+    });
+  }
+  const stats: Download['stats'] = {};
+  if (record(value.stats))
+    for (const key of ['views', 'likes', 'comments', 'shares'] as const) {
+      const n = value.stats[key];
+      if (typeof n === 'number') stats[key] = n;
+    }
+  const author = record(value.author) ? value.author : {};
+  return {
+    items,
+    stats,
+    isLiveStream: value.isLiveStream === true,
+    caption: typeof value.caption === 'string' ? value.caption : undefined,
+    author: {
+      username: typeof author.username === 'string' ? author.username : undefined,
+      name: typeof author.name === 'string' ? author.name : undefined,
+    },
+  };
+}
 /**
  * DownloaderModule handles media extraction and downloads for Instagram, TikTok, and X.
  * Registers /dl, /download, and handles guest URL messages.
@@ -86,7 +133,7 @@ export class DownloaderModule extends BaseModule {
    * Supports native multi-item Telegram albums (sendMediaGroup) for carousels & slides
    * across direct chat and group chats.
    */
-  async handleDownload(ctx, url, platform) {
+  async handleDownload(ctx: BotContext, url: string, platform: string) {
     const platformLabel =
       platform === 'instagram' ? 'Instagram' : platform === 'tiktok' ? 'TikTok' : 'X (Twitter)';
 
@@ -95,13 +142,13 @@ export class DownloaderModule extends BaseModule {
     const replyMessageId = ctx.msg?.message_id;
     const isGuestQuery = Boolean(ctx.isGuest || ctx.guest || isGuestMode(ctx));
 
-    if (chatId) {
+    if (chatId && !isGuestQuery) {
       await ctx.api.sendChatAction(chatId, 'upload_video').catch(() => {});
     }
 
-    let result = null;
+    let result: Download | null = null;
     try {
-      result = await extractMedia(url);
+      result = readDownload(await extractMedia(url));
     } catch (err) {
       logger.error({ err, platform }, 'failed to extract media');
     }
@@ -161,7 +208,7 @@ export class DownloaderModule extends BaseModule {
     const authorLine = authorName ? `By ${escapeHtml(authorName)}` : '';
     const brandLine = '<a href="https://t.me/deltadiscuss">© DeltaxApps</a>';
 
-    const buildStandardCaption = (bodyText) => {
+    const buildStandardCaption = (bodyText: string) => {
       const parts = [];
       if (metricsLine) parts.push(metricsLine);
       if (bodyText) {
