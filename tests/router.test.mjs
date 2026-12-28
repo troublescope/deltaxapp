@@ -13,8 +13,8 @@ const message = (text) => ({
   text,
 });
 beforeEach(reset);
-test('six active modules, no AI commands', () => {
-  assert.equal(registry().length, 6);
+test('seven active modules, no AI commands', () => {
+  assert.equal(registry().length, 7);
   assert.ok(
     !registry()
       .flatMap((m) => m.commands)

@@ -14,9 +14,11 @@ export const kv = {
     return true;
   },
   async compareAndSwap(key, expected, value) {
-    if (JSON.stringify(await this.get(key)) !== JSON.stringify(expected)) return { ok: false };
-    await this.set(key, value);
-    return { ok: true };
+    // The platform compares and writes atomically, with no yield between them.
+    const current = values.get(key) ?? null;
+    if (JSON.stringify(current) !== JSON.stringify(expected)) return { ok: false, value: current };
+    values.set(key, value);
+    return { ok: true, value };
   },
 };
 export const cache = kv;

@@ -7,6 +7,7 @@ import { escapeHtml } from './html.js';
 import { statusLine } from './utils/telegram.js';
 import { findSupportedUrl } from './utils/extractors/index.js';
 import { DumpModule } from './modules/dump.js';
+import { observeMessage } from './modules/name_detector.js';
 import { startText } from './modules/start.js';
 
 import type {
@@ -243,6 +244,7 @@ export async function handleMessage(
         options?: { queued?: boolean },
       ]
 ) {
+  if (kind === 'message' && !queued) await observeMessage(message);
   if (message.from?.is_bot && (kind === 'inline_query' || !message.guest_bot_caller_user)) return;
   if (kind === 'message' && !message.text && !message.caption && !message.new_chat_members?.length)
     return;

@@ -2,7 +2,7 @@
 
 # Delta App
 
-**A Telegram bot for media downloads, web screenshots, and Bing wallpapers.**
+**A Telegram bot for media downloads, web screenshots, Bing wallpapers, and group name alerts.**
 
 [![Runtime](https://img.shields.io/badge/runtime-tgcloud-111827)](https://tgcloud.ai)
 [![Tests](https://img.shields.io/badge/tests-passing-16a34a)](#verification)
@@ -24,6 +24,8 @@ Delta runs on Telegram Serverless. Six of the seven modules from [DeltaUniverse/
 | `/ss <url>`                                      | Screenshot a public page; `/web` is an alias                      |
 | `/wallpaper [random\|0-7] [market] [resolution]` | Bing wallpaper; `/bing` is an alias                               |
 | `/ping`                                          | Telegram API latency; `/p` is an alias                            |
+| `/namedetector on` or `/namedetector off`          | Group admins can enable or disable name alerts                     |
+| `/history [user_id]`                             | Reply to a member or give their ID to see up to 10 changes here    |
 | `/setprefix <prefix>`                            | Change the prefix; requires a configured owner                    |
 
 In private chats, use **Older** and **Newer** below a wallpaper to browse the last eight days in place. Your market and resolution stay selected. For example, `/wallpaper jp 1080` opens Japan’s daily image at 1920×1080. Bing metadata is cached for five minutes per market and day.
@@ -33,6 +35,25 @@ use links in replied messages. In groups, use `/command@deltaxapp` or mention th
 bot before the command. Standard inline queries and guest messages are supported;
 inline mode must be enabled through BotFather. Group greetings say “Welcome,
 {name}.” and can be disabled.
+
+## Group name alerts
+
+Name detection starts **off in each group**. For ordinary group messages, make
+the bot an admin or disable privacy mode in BotFather. For membership updates,
+Telegram requires both admin status and `chat_member` in `allowed_updates`.
+tgcloud derives the webhook subscription from the deployed handlers. After a
+full deploy, check `npx tgcloud webhook` for `message`, `edited_message` and
+`chat_member`.
+
+Telegram sends no dedicated name-change event. After `/namedetector on`, the bot
+silently saves each member’s first observed profile. Later messages, edits,
+joins and membership updates can reveal a change. One alert shows all changed
+fields with the member’s mention and ID. Bots and anonymous senders are ignored.
+
+KV stores the current profile and up to 10 changes per group and user ID.
+Anyone in that group can use `/history` by reply or `/history 123456789`.
+Dates are UTC, newest first. Turning detection off stops tracking and keeps
+past history. Turning it back on establishes fresh profiles silently.
 
 ## Development
 

@@ -2,6 +2,7 @@
 import { DownloaderModule } from './downloader.js';
 import { DumpModule } from './dump.js';
 import { HelpModule } from './help.js';
+import { NameDetectorModule } from './name_detector.js';
 import { PingModule } from './ping.js';
 import { StartModule } from './start.js';
 import { WallpaperModule } from './wallpaper.js';
@@ -15,6 +16,7 @@ export const AUTO_MODULES = [
   DownloaderModule,
   ...(DUMP_ENABLED ? [DumpModule] : []),
   HelpModule,
+  NameDetectorModule,
   PingModule,
   StartModule,
   WallpaperModule,

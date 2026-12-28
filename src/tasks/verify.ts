@@ -14,7 +14,7 @@ export default async function () {
   const checks: Record<string, boolean | string> = {};
   const modules = registry();
   checks.modules =
-    modules.length === (DUMP_ENABLED ? 7 : 6) &&
+    modules.length === (DUMP_ENABLED ? 8 : 7) &&
     modules.every((module) => module.commands.length > 0);
   checks.dumpRegistration = modules.some((module) => module.id === 'dump') === DUMP_ENABLED;
   checks.url = new URL('https://example.com/a?token=a%2Bb').searchParams.get('token') === 'a+b';

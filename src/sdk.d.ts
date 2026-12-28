@@ -11,9 +11,16 @@ declare module 'sdk' {
   interface Store {
     get(key: string): Promise<unknown>;
     set(key: string, value: unknown, options?: { ttl: number }): Promise<boolean>;
-    compareAndSwap(key: string, current: unknown, next: unknown): Promise<{ ok: boolean }>;
+    compareAndSwap(
+      key: string,
+      current: unknown,
+      next: unknown,
+    ): Promise<{ ok: boolean; value: unknown }>;
   }
-  export const kv: Store;
+  interface PersistentStore extends Store {
+    get(key: string, options?: { consistent: boolean }): Promise<unknown>;
+  }
+  export const kv: PersistentStore;
   export const cache: Store;
   export const tasks: { enqueue(name: string, input: object): Promise<unknown> };
   export const db: {
