@@ -1,7 +1,8 @@
 import './setup.mjs';
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { calls, reset, kv } from './sdk.mjs';
+import processMessage from '../tgcloud/tasks/process_message.js';
+import { calls, reset, kv, tasks } from './sdk.mjs';
 import { handleMessage, handleCallback, registry, parseCommand } from '../tgcloud/lib/router.js';
 import { publicUrl, readBytes } from '../tgcloud/lib/core/http.js';
 import { configure } from '../tgcloud/lib/config.js';
@@ -163,11 +164,77 @@ function twitterResponse(count) {
   );
 }
 
-test('downloader splits eleven photos into a ten-item album and a photo', async () => {
+async function runDownload(msg) {
+  await handleMessage('message', msg);
+  const queued = calls.filter((c) => c.method === 'enqueue');
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].name, 'process_message');
+  assert.ok(!calls.some((c) => c.method === 'deleteMessage'));
+  await processMessage(queued[0].input);
+}
+
+test('downloader deletes progress after sending the album and remaining photo', async () => {
   globalThis.testFetch = async () => twitterResponse(11);
+  await runDownload(message('/dl https://x.com/someone/status/123'));
+  const downloadCalls = calls.filter((c) => c.method !== 'getMe');
+  assert.deepEqual(
+    downloadCalls.map((c) => c.method),
+    ['sendMessage', 'enqueue', 'sendChatAction', 'sendMediaGroup', 'sendPhoto', 'deleteMessage'],
+  );
+  const [progress, job, , album, , cleanup] = downloadCalls;
+  assert.equal(job.input.progressMessageId, 42);
+  assert.equal(progress.params.text, 'Downloading your post…');
+  assert.equal(progress.params.reply_parameters.message_id, 1);
+  assert.equal(album.params.media.length, 10);
+  assert.deepEqual(cleanup.params, { chat_id: 10, message_id: 42 });
+});
+
+test('downloader deletes progress after reporting that no media was found', async () => {
+  globalThis.testFetch = async () => twitterResponse(0);
+  await runDownload(message('https://x.com/someone/status/123'));
+  const [error, cleanup] = calls.slice(-2);
+  assert.equal(error.method, 'sendMessage');
+  assert.match(error.params.text, /Could not download media/);
+  assert.equal(cleanup.method, 'deleteMessage');
+  assert.deepEqual(cleanup.params, { chat_id: 10, message_id: 42 });
+});
+
+test('downloader deletes progress after sending fallback links if upload fails', async () => {
+  globalThis.testFetch = async () => twitterResponse(1);
+  globalThis.testApi = async (method, params) => {
+    if (method === 'sendPhoto') throw new Error('upload failed');
+    if (method === 'sendMessage') {
+      return { message_id: params.text === 'Downloading your post…' ? 42 : 43 };
+    }
+  };
+  await runDownload(message('/dl https://x.com/someone/status/123'));
+  const [fallback, cleanup] = calls.slice(-2);
+  assert.equal(fallback.method, 'sendMessage');
+  assert.match(fallback.params.text, /Download links/);
+  assert.equal(cleanup.method, 'deleteMessage');
+  assert.deepEqual(cleanup.params, { chat_id: 10, message_id: 42 });
+});
+
+test('queue failure removes only the progress reply and reports the failure', async (t) => {
+  t.mock.method(tasks, 'enqueue', async () => {
+    throw new Error('queue unavailable');
+  });
   await handleMessage('message', message('/dl https://x.com/someone/status/123'));
-  assert.equal(calls.find((c) => c.method === 'sendMediaGroup').params.media.length, 10);
-  assert.equal(calls.filter((c) => c.method === 'sendPhoto').length, 1);
+  const [progress, cleanup, error] = calls.slice(-3);
+  assert.equal(progress.params.text, 'Downloading your post…');
+  assert.equal(cleanup.method, 'deleteMessage');
+  assert.deepEqual(cleanup.params, { chat_id: 10, message_id: 42 });
+  assert.match(error.params.text, /Could not queue/);
+});
+
+test('failed progress reply still delivers the photo without deleting anything', async () => {
+  globalThis.testFetch = async () => twitterResponse(1);
+  globalThis.testApi = async (method) => {
+    if (method === 'sendMessage') throw new Error('reply failed');
+  };
+  await runDownload(message('/dl https://x.com/someone/status/123'));
+  assert.equal(calls.at(-1).method, 'sendPhoto');
+  assert.ok(!calls.some((c) => c.method === 'deleteMessage'));
 });
 
 test('inline downloader uses standard results for every media item', async () => {
@@ -182,6 +249,7 @@ test('inline downloader uses standard results for every media item', async () =>
   assert.equal(results.length, 2);
   assert.equal(results[0].type, 'photo');
   assert.ok(!results[0].input_message_content?.rich_message);
+  assert.ok(!calls.some((c) => c.method === 'sendMessage' || c.method === 'deleteMessage'));
 });
 
 test('disabled greetings stay quiet', async () => {
@@ -211,7 +279,9 @@ test('guest downloads never send chat actions into the source chat', async () =>
     guest_query_id: 'g',
   });
   assert.equal(calls.at(-1).method, 'answerGuestQuery');
-  assert.ok(!calls.some((c) => c.method === 'sendChatAction'));
+  assert.ok(
+    !calls.some((c) => ['sendChatAction', 'sendMessage', 'deleteMessage'].includes(c.method)),
+  );
 });
 
 test('private wallpaper browsing edits in place, preserves market and size, and reuses metadata', async () => {
@@ -280,8 +350,8 @@ test('Instagram reads carousel media and captions from embedded data', async () 
   };
   globalThis.testFetch = async () =>
     new Response(`<script>${JSON.stringify({ nested: { xig_polaris_media: media } })}</script>`);
-  await handleMessage('message', message('/dl https://www.instagram.com/p/ABC/'));
-  const group = calls.at(-1).params.media;
+  await runDownload(message('/dl https://www.instagram.com/p/ABC/'));
+  const group = calls.find((c) => c.method === 'sendMediaGroup').params.media;
   assert.deepEqual(
     group.map((i) => i.type),
     ['photo', 'video'],
@@ -293,7 +363,7 @@ test('TikTok selects the high definition video from a linked caption', async () 
   globalThis.testFetch = async () =>
     Response.json({ code: 0, data: { title: 'Video', hdplay: '/test.mp4', play: '/low.mp4' } });
   const { text, ...msg } = message('/dl post');
-  await handleMessage('message', {
+  await runDownload({
     ...msg,
     caption: text,
     caption_entities: [
@@ -305,7 +375,10 @@ test('TikTok selects the high definition video from a linked caption', async () 
       },
     ],
   });
-  assert.equal(calls.at(-1).params.video, 'https://www.tikwm.com/test.mp4');
+  const [video, cleanup] = calls.slice(-2);
+  assert.equal(video.method, 'sendVideo');
+  assert.equal(video.params.video, 'https://www.tikwm.com/test.mp4');
+  assert.equal(cleanup.method, 'deleteMessage');
 });
 
 test('X picks the highest bitrate MP4 and ignores incompatible formats', async () => {
@@ -330,8 +403,11 @@ test('X picks the highest bitrate MP4 and ignores incompatible formats', async (
         },
       },
     });
-  await handleMessage('message', message('/dl https://x.com/foo/status/123'));
-  assert.equal(calls.at(-1).params.video, 'https://example.com/high');
+  await runDownload(message('/dl https://x.com/foo/status/123'));
+  assert.equal(
+    calls.find((c) => c.method === 'sendVideo').params.video,
+    'https://example.com/high',
+  );
 });
 
 test('X fails over directly to the second public media provider', async () => {
@@ -342,9 +418,12 @@ test('X fails over directly to the second public media provider', async () => {
       ? new Response('', { status: 503 })
       : Response.json({ mediaURLs: ['https://example.com/image.jpg'] });
   };
-  await handleMessage('message', message('/dl https://x.com/foo/status/123'));
+  await runDownload(message('/dl https://x.com/foo/status/123'));
   assert.deepEqual(hosts, ['api.fxtwitter.com', 'api.vxtwitter.com']);
-  assert.equal(calls.at(-1).params.photo, 'https://example.com/image.jpg');
+  assert.equal(
+    calls.find((c) => c.method === 'sendPhoto').params.photo,
+    'https://example.com/image.jpg',
+  );
 });
 
 test('non-text updates avoid bot lookup and ignored inline commands get an empty answer', async () => {

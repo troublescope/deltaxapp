@@ -122,6 +122,7 @@ async function context(event: Event, platformContext: PlatformContext = {}) {
     api: telegram,
     db: documents,
     input: '',
+    queued: false,
     args,
     ...guestState,
     replyMsg: message?.reply_to_message,
@@ -267,6 +268,7 @@ export async function handleMessage(
       }
       return;
     }
+    ctx.queued = queued;
     const text = message.text || (kind === 'inline_query' ? '' : message.caption) || '';
     const parsed = parseCommand(text, ctx.prefix, ctx.me.username);
     if (parsed.ignored) {

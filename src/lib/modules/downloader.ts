@@ -1,6 +1,7 @@
 import type { BotContext } from '../router.js';
 import type { MediaItem } from '../utils/media.js';
 import { InlineKeyboard } from '../core/telegram.js';
+import { queueDownloads } from '../utils/download_queue.js';
 import { BaseModule } from '../core/index.js';
 import { escapeHtml, stripHtml, unescapeHtml } from '../html.js';
 
@@ -62,6 +63,10 @@ export class DownloaderModule extends BaseModule {
           return;
         }
 
+        if (!ctx.isGuest && !ctx.queued) {
+          await queueDownloads(ctx, [target]);
+          return;
+        }
         await this.handleDownload(ctx, target.url, target.platform);
       },
       {
