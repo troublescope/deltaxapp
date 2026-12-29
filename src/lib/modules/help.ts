@@ -73,7 +73,7 @@ export function renderModuleHelp(mod: ModuleInfo, prefix = '/', page = 1, isGues
       '\n\nReply to a member’s message with ' +
       '<code>' +
       escapeHtml(prefix + 'history') +
-      '</code> to see their name history.';
+      '</code> to see their global name history. In private, use the command alone for your own history.';
   if (mod.id === 'wallpaper')
     text += '\n\nIn private chats, use Older and Newer to browse the last eight days.';
   if (examples[mod.id])

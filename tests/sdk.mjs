@@ -1,6 +1,17 @@
 export const calls = [];
 const values = new Map();
 export const kv = {
+  async entries({ prefix, limit = 100, cursor }) {
+    const entries = [...values.entries()]
+      .filter(([key]) => key.startsWith(prefix))
+      .sort(([a], [b]) => a.localeCompare(b));
+    const start = cursor ? Number(cursor) : 0;
+    const end = start + limit;
+    return {
+      entries: entries.slice(start, end),
+      cursor: end < entries.length ? String(end) : null,
+    };
+  },
   async get(key) {
     return values.get(key) ?? null;
   },

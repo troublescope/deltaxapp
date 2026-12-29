@@ -11,10 +11,12 @@ import { getUserMention } from '../utils/telegram.js';
 const fields = ['first_name', 'last_name', 'username'] as const;
 type Profile = Record<(typeof fields)[number], string>;
 type Change = { before: Profile; after: Profile; at: number };
-type Member = { current: Profile; history: Change[] };
+type Member = { current: Profile; history: Change[]; observedAt?: number };
 const historyLimit = 10;
 const settingKey = (chatId: number) => `settings:namedetector:${chatId}`;
-const memberKey = (chatId: number, id: number) => `namedetector:${chatId}:${id}`;
+const legacyMemberKey = (chatId: number, id: number) => `namedetector:${chatId}:${id}`;
+
+const memberKey = (id: number) => 'alert:member:' + id;
 
 function isGroup(chat: Incoming['chat']): chat is NonNullable<Incoming['chat']> {
   return chat?.type === 'group' || chat?.type === 'supergroup';
@@ -50,30 +52,73 @@ function describe({ before, after }: Change) {
     .map((field) => {
       const display = (value: string) =>
         value ? code((field === 'username' ? '@' : '') + value) : 'none';
-      return html`${labels[field]} ${display(before[field])} → ${display(after[field])}`;
+      return html`${labels[field]}: ${display(before[field])} → ${display(after[field])}`;
     })
     .join('\n');
 }
 
 function heading(id: number, profile: Profile) {
-  return `${getUserMention({ id, ...profile })} · ${code(id)}`;
+  return getUserMention({ id, ...profile });
 }
 
-async function observe(chatId: number, id: number, current: Profile, threadId?: number) {
-  const key = memberKey(chatId, id);
+// Imports old group records without replacing a newer global observation.
+export async function mergeLegacyHistory(id: number, legacy: unknown) {
+  if (!isMember(legacy)) return false;
+  const key = memberKey(id);
   let stored = await kv.get(key, { consistent: true });
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (stored !== null && !isMember(stored)) throw new Error('Invalid member record');
+    const unique = new Map<string, Change>();
+    for (const change of [...(stored?.history ?? []), ...legacy.history]) {
+      const fingerprint = JSON.stringify([
+        change.at,
+        ...fields.map((field) => change.before[field]),
+        ...fields.map((field) => change.after[field]),
+      ]);
+      unique.set(fingerprint, change);
+    }
+    const history = [...unique.values()].sort((a, b) => b.at - a.at).slice(0, historyLimit);
+    const legacyAt = legacy.history.reduce((at, change) => Math.max(at, change.at), 0);
+    const storedAt = stored?.observedAt ?? stored?.history[0]?.at ?? 0;
+    const current = stored && storedAt >= legacyAt ? stored.current : legacy.current;
+    const next = { current, history, observedAt: Math.max(storedAt, legacyAt) };
+    if (stored && JSON.stringify(stored) === JSON.stringify(next)) return true;
+    const result = await kv.compareAndSwap(key, stored, next);
+    if (result.ok) return true;
+    stored = result.value;
+  }
+  throw new Error('Concurrent history migration');
+}
+
+async function observe(
+  chatId: number,
+  id: number,
+  current: Profile,
+  threadId?: number,
+  notify = true,
+) {
+  const key = memberKey(id);
+  let stored = await kv.get(key, { consistent: true });
+  if (stored === null) {
+    const legacy = await kv.get(legacyMemberKey(chatId, id), { consistent: true });
+    if (await mergeLegacyHistory(id, legacy)) stored = await kv.get(key, { consistent: true });
+  }
   for (let attempt = 0; attempt < 5; attempt++) {
     if (stored !== null && !isMember(stored)) throw new Error('Invalid member record');
     if (stored && !changedFields(stored.current, current).length) return;
     const change = stored ? { before: stored.current, after: current, at: Date.now() } : null;
     const history = change ? [change, ...stored!.history].slice(0, historyLimit) : [];
     // Persist history independently of alert settings and Telegram delivery.
-    const result = await kv.compareAndSwap(key, stored, { current, history });
+    const result = await kv.compareAndSwap(key, stored, {
+      current,
+      history,
+      observedAt: Date.now(),
+    });
     if (!result.ok) {
       stored = result.value;
       continue;
     }
-    if (!change) return;
+    if (!change || !notify) return;
     // Preserve existing group preferences; a string means name alerts are enabled.
     if (typeof (await kv.get(settingKey(chatId), { consistent: true })) !== 'string') return;
     await telegram.sendMessage(chatId, heading(id, current) + '\n' + describe(change), {
@@ -90,7 +135,7 @@ export async function observeMembers(
   users: Partial<User>[],
   threadId?: number,
 ) {
-  if (!isGroup(chat)) return;
+  if (!chat || !['group', 'supergroup', 'private'].includes(chat.type)) return;
   const members = new Map<number, Profile>();
   for (const { id, is_bot, first_name, last_name, username } of users) {
     if (!id || is_bot || !first_name) continue;
@@ -98,7 +143,7 @@ export async function observeMembers(
   }
   if (!members.size) return;
   for (const [id, profile] of members) {
-    await observe(chat.id, id, profile, threadId).catch((err) => {
+    await observe(chat.id, id, profile, threadId, isGroup(chat)).catch((err) => {
       logger.warn({ err }, 'Could not process member name');
     });
   }
@@ -147,16 +192,16 @@ async function configure(ctx: BotContext) {
 
 function historyTarget({ input, replyMsg }: BotContext) {
   if (input) return /^[1-9]\d*$/.test(input) ? Number(input) : undefined;
-  if (!replyMsg?.sender_chat && !replyMsg?.from?.is_bot) return replyMsg?.from?.id;
+  if (!replyMsg?.sender_chat && !replyMsg?.from?.is_bot && replyMsg?.from?.id)
+    return replyMsg.from.id;
 }
 
 async function history(ctx: BotContext) {
-  if (!isGroup(ctx.chat)) {
-    await ctx.respond('Use this command in a group.');
-    return;
-  }
+  if (!ctx.chat || !['group', 'supergroup', 'private'].includes(ctx.chat.type)) return;
   if (ctx.msg?.sender_chat) return;
-  const id = historyTarget(ctx);
+  const id =
+    historyTarget(ctx) ??
+    (!ctx.input && !ctx.replyMsg && ctx.chat.type === 'private' ? ctx.from?.id : undefined);
   if (!id || !Number.isSafeInteger(id)) {
     await ctx.respond(html`Reply to a member or use ${code(ctx.prefix + 'history <user_id>')}.`);
     return;
@@ -180,16 +225,18 @@ async function history(ctx: BotContext) {
     // Keep saved history available when Telegram cannot return the member.
     logger.warn({ err }, 'Could not refresh member profile for history');
   }
-  const member = await kv.get(memberKey(ctx.chat.id, id), { consistent: true });
+  const member = await kv.get(memberKey(id), { consistent: true });
   if (!isMember(member) || !member.history.length) {
     await respond(
-      (isMember(member) ? heading(id, member.current) + '\n\n' : '') +
-        'No name changes recorded for this member in this group.\n' +
+      '<b>Name history</b>' +
+        (isMember(member) ? ' · ' + heading(id, member.current) : '') +
+        '\n\n' +
+        'No name changes recorded for this member.\n' +
         'The first observed profile is the baseline. Only later observed changes can be recorded.',
     );
     return;
   }
-  let text = heading(id, member.current);
+  let text = '<b>Name history</b> · ' + heading(id, member.current);
   for (const change of member.history) {
     const date = new Date(change.at).toISOString().slice(0, 10);
     const entry = `\n\n${date}\n${describe(change)}`;
@@ -202,7 +249,7 @@ async function history(ctx: BotContext) {
 export class AlertModule extends BaseModule {
   id = 'alert';
   name = 'Alert';
-  description = 'Group alerts with optional name notifications and always-on name history.';
+  description = 'Group alerts with optional name notifications and always-on global name history.';
 
   setup() {
     this.command('alert', configure, {
@@ -214,7 +261,7 @@ export class AlertModule extends BaseModule {
       usage: 'on|off',
     });
     this.command('history', history, {
-      description: 'Show up to 10 changes in this group by reply or user ID',
+      description: 'Show up to 10 global changes by reply or user ID',
       usage: '[user_id]',
     });
   }

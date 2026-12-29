@@ -6,7 +6,8 @@ import message from '../tgcloud/handlers/message.js';
 import edited from '../tgcloud/handlers/edited_message.js';
 import membership from '../tgcloud/handlers/chat_member.js';
 import processMessage from '../tgcloud/tasks/process_message.js';
-import { changedFields } from '../tgcloud/lib/modules/alert.js';
+import migrateHistory from '../tgcloud/tasks/migrate_alert_history.js';
+import { changedFields, mergeLegacyHistory } from '../tgcloud/lib/modules/alert.js';
 
 const chat = { id: -1001, type: 'supergroup' };
 const other = { id: -2002, type: 'group' };
@@ -64,7 +65,7 @@ test('notifications default off, group admin only, with no writes for unchanged 
   await send(bob, { text: 'hello' });
   await edited({ chat, from: bob, text: '/namedetector off' });
   await send(bob, { chat: other });
-  assert.equal(cas.mock.callCount(), 1);
+  assert.equal(cas.mock.callCount(), 0);
   assert.equal(set.mock.callCount(), 0);
   assert.deepEqual(sent(), []);
 });
@@ -82,14 +83,12 @@ test('edits combine changes, escape HTML, preserve the topic and never run comma
   const [notice] = sent();
   assert.equal(notice.parse_mode, 'HTML');
   assert.equal(notice.message_thread_id, 12);
-  assert.match(
-    notice.text,
-    /<a href="tg:\/\/user\?id=1234567890123">B &amp; &lt;b&gt;<\/a> · <code>1234567890123<\/code>/,
-  );
+  assert.match(notice.text, /<a href="tg:\/\/user\?id=1234567890123">B &amp; &lt;b&gt;<\/a>/);
   assert.match(notice.text, /&lt;Old&gt;<\/code> → <code>B &amp; &lt;b&gt;/);
   assert.match(notice.text, /A &amp; B<\/code> → none/);
   assert.match(notice.text, /@alice1<\/code> → none/);
   assert.equal(notice.text.match(/→/g).length, 3);
+  assert.doesNotMatch(notice.text.replace(/<[^>]*>/g, ''), /1234567890123/);
 });
 
 test('joins work without greetings, and chat_member observes the subject, not the actor', async () => {
@@ -153,7 +152,7 @@ test('a rejected notification still records changes and does not resend duplicat
   assert.match(sent()[0].text, /Alice<\/code> → <code>Bob/);
 });
 
-test('history by reply or numeric ID is newest first, bounded and group-local', async () => {
+test('history by reply or numeric ID is newest first, bounded and shared across groups', async () => {
   await enable();
   await enable(other);
   await send(alice, { chat: other });
@@ -167,8 +166,7 @@ test('history by reply or numeric ID is newest first, bounded and group-local', 
   await command('/history', { reply_to_message: { from: alice } });
   assert.equal(sent().at(-1).text, body);
   await command('/history ' + alice.id, { chat: other });
-  assert.match(sent().at(-1).text, /Alice<\/code> → <code>Bob/);
-  assert.doesNotMatch(sent().at(-1).text, /Name12/);
+  assert.equal(sent().at(-1).text, body);
   for (const input of ['-1', '1e3', '42 abc', '9007199254740993', '']) {
     await command('/history ' + input);
     assert.match(sent().at(-1).text, /Reply to a member/);
@@ -256,7 +254,9 @@ test('reply history targets the member and replies to their message in the same 
     await command(text, { message_id: 99, message_thread_id: 12, reply_to_message: reply });
     assert.equal(sent().length, count + 1);
     const result = sent().at(-1);
-    assert.match(result.text, /1234567890123/);
+    assert.match(result.text, /<b>Name history<\/b> · <a[^>]*>Bob<\/a>/);
+    assert.match(result.text, /First name: /);
+    assert.doesNotMatch(result.text.replace(/<[^>]*>/g, ''), /1234567890123/);
     assert.match(result.text, /Alice<\/code> → <code>Bob/);
     assert.deepEqual(result.reply_parameters, {
       message_id: 42,
@@ -308,7 +308,7 @@ test('first history lookup establishes a current baseline without inventing old 
   assert.match(sent()[0].text, /Bob/);
   assert.match(sent()[0].text, /first observed profile is the baseline/);
   assert.doesNotMatch(sent()[0].text, /→|Alice/);
-  const saved = await kv.get('namedetector:' + chat.id + ':' + alice.id);
+  const saved = await kv.get('alert:member:' + alice.id);
   assert.equal(saved.current.first_name, 'Bob');
   assert.deepEqual(saved.history, []);
 });
@@ -322,4 +322,69 @@ test('Telegram lookup failure still returns saved history', async (t) => {
   };
   await command('/history ' + alice.id);
   assert.match(sent().at(-1).text, /Alice<\/code> → <code>Bob/);
+});
+
+test('a change first seen in another group is available everywhere with notification settings kept local', async () => {
+  await enable(chat);
+  await send(alice);
+  await send(bob, { chat: other });
+  assert.deepEqual(sent(), []);
+  await send(bob);
+  assert.deepEqual(sent(), []);
+  await command('/history ' + alice.id);
+  const globalHistory = sent().at(-1).text;
+  assert.match(globalHistory, /Alice<\/code> → <code>Bob/);
+  await command('/history ' + alice.id, { chat: other });
+  assert.equal(sent().at(-1).text, globalHistory);
+  calls.length = 0;
+  await send(alice);
+  assert.equal(sent().length, 1);
+  assert.match(sent()[0].text, /Bob<\/code> → <code>Alice/);
+});
+
+test('private observations share global history and bare history shows your own profile', async () => {
+  const privateChat = { id: alice.id, type: 'private' };
+  await send(alice);
+  await send(bob, { chat: privateChat });
+  assert.deepEqual(sent(), []);
+  await command('/history', { chat: privateChat, from: bob });
+  assert.match(sent().at(-1).text, /Alice<\/code> → <code>Bob/);
+  const history = sent().at(-1).text;
+  await command('/history ' + alice.id);
+  assert.equal(sent().at(-1).text, history);
+});
+
+test('legacy group histories merge globally in date order without duplicates or overwriting newer profiles', async () => {
+  const profile = (first_name) => ({ first_name, last_name: '', username: '' });
+  const first = { before: profile('Old'), after: profile('Alice'), at: 100 };
+  const second = { before: profile('Alice'), after: profile('Bob'), at: 200 };
+  await mergeLegacyHistory(alice.id, { current: profile('Alice'), history: [first] });
+  await mergeLegacyHistory(alice.id, { current: profile('Bob'), history: [second, first] });
+  let stored = await kv.get('alert:member:' + alice.id);
+  assert.deepEqual(stored.history, [second, first]);
+  assert.equal(stored.current.first_name, 'Bob');
+  await send({ ...alice, first_name: 'Latest' });
+  await mergeLegacyHistory(alice.id, { current: profile('Bob'), history: [second, first] });
+  stored = await kv.get('alert:member:' + alice.id);
+  assert.equal(stored.current.first_name, 'Latest');
+  assert.equal(stored.history.length, 3);
+  assert.equal(await mergeLegacyHistory(alice.id, { invalid: true }), false);
+});
+
+test('legacy migration paginates, keeps backups and is safe to run again', async () => {
+  for (let i = 1; i <= 51; i++) {
+    await kv.set('namedetector:-1001:' + i, {
+      current: { first_name: 'Member' + i, last_name: '', username: '' },
+      history: [],
+    });
+  }
+  const first = await migrateHistory({});
+  assert.equal(first.migrated, 50);
+  assert.ok(first.nextCursor);
+  const second = await migrateHistory({ cursor: first.nextCursor });
+  assert.equal(second.migrated, 1);
+  assert.equal(second.nextCursor, null);
+  assert.equal((await kv.get('alert:member:51')).current.first_name, 'Member51');
+  assert.ok(await kv.get('namedetector:-1001:51'));
+  assert.deepEqual(await migrateHistory({}), first);
 });

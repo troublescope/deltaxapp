@@ -39,8 +39,8 @@ inline mode must be enabled through BotFather. Group greetings say “Welcome,
 
 ## Alert module
 
-Name and username history is **always recorded in every group** for profiles the
-bot observes. Notifications start **off in each group**. Group admins can use
+Name and username history is **global per user**, recorded from profiles the bot
+observes in groups and private chats. The same history is available across groups. Notifications start **off in each group**. Group admins can use
 `/alert names on` or `/alert names off` to control notifications;
 `/namedetector on|off` remains an alias. Use `/help alert` for all Alert commands.
 
@@ -55,14 +55,14 @@ silent baseline. Later messages, edits, joins and membership updates can reveal
 changes. Bots and anonymous senders are ignored. When notifications are enabled,
 one alert shows all changed fields with the member’s mention and ID.
 
-KV stores the current profile and the latest 10 changes per group and user ID.
-Anyone in that group can use `/history` by reply or `/history 123456789`.
+KV stores the current profile and the latest 10 changes per user ID globally.
+Use `/history` by reply or `/history 123456789`.
 History lookups also request the current profile from Telegram and record any
 new change. If Telegram refuses that lookup, saved history remains available.
 The first profile is a baseline; names from before tracking cannot be recovered.
-Dates are UTC, newest first. History continues while notifications are off and
+In a private chat, bare `/history` shows your own history. Dates are UTC, newest first. History continues while notifications are off and
 survives failed notification delivery. Enabling notifications does not replay
-past changes or reset profiles. Existing history and group preferences are kept.
+past changes or reset profiles. Existing history is merged globally while group notification preferences are kept.
 
 ## Development
 

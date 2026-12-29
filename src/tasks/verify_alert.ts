@@ -7,7 +7,7 @@ export default async function (input: { chatId: number; userId: number }) {
   const me = await api.getMe();
   const botMember = await api.getChatMember({ chat_id: input.chatId, user_id: me.id });
   const member = await api.getChatMember({ chat_id: input.chatId, user_id: input.userId });
-  const stored = await kv.get('namedetector:' + input.chatId + ':' + input.userId, {
+  const stored = await kv.get('alert:member:' + input.userId, {
     consistent: true,
   });
   const setting = await kv.get('settings:namedetector:' + input.chatId, { consistent: true });

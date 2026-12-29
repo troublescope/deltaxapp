@@ -18,6 +18,10 @@ declare module 'sdk' {
     ): Promise<{ ok: boolean; value: unknown }>;
   }
   interface PersistentStore extends Store {
+    entries(options: { prefix: string; limit?: number; cursor?: string }): Promise<{
+      entries: [string, unknown][];
+      cursor: string | null;
+    }>;
     get(key: string, options?: { consistent: boolean }): Promise<unknown>;
   }
   export const kv: PersistentStore;
