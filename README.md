@@ -16,17 +16,18 @@ Delta runs on Telegram Serverless. Six of the seven modules from [DeltaUniverse/
 
 ## Commands
 
-| Command                                          | Use                                                               |
-| ------------------------------------------------ | ----------------------------------------------------------------- |
-| `/start`                                         | Introduction and command menu                                     |
-| `/help [module]`                                 | Commands and examples; `/h` is an alias                           |
-| `/dl <link>`                                     | Instagram, TikTok, and X media; `/download` is an alias           |
-| `/ss <url>`                                      | Screenshot a public page; `/web` is an alias                      |
-| `/wallpaper [random\|0-7] [market] [resolution]` | Bing wallpaper; `/bing` is an alias                               |
-| `/ping`                                          | Telegram API latency; `/p` is an alias                            |
-| `/namedetector on` or `/namedetector off`          | Group admins can enable or disable name alerts                     |
-| `/history [user_id]`                             | Reply to a member or give their ID to see up to 10 changes here    |
-| `/setprefix <prefix>`                            | Change the prefix; requires a configured owner                    |
+| Command                                          | Use                                                              |
+| ------------------------------------------------ | ---------------------------------------------------------------- |
+| `/start`                                         | Introduction and command menu                                    |
+| `/help [module]`                                 | Commands and examples; `/h` is an alias                          |
+| `/dl <link>`                                     | Instagram, TikTok, and X media; `/download` is an alias          |
+| `/ss <url>`                                      | Screenshot a public page; `/web` is an alias                     |
+| `/wallpaper [random\|0-7] [market] [resolution]` | Bing wallpaper; `/bing` is an alias                              |
+| `/ping`                                          | Telegram API latency; `/p` is an alias                           |
+| `/namedetector on` or `/namedetector off`        | Legacy alias for name notification controls                      |
+| `/alert names on` or `/alert names off`          | Group admins control name notifications; history always stays on |
+| `/history [user_id]`                             | Reply to a member or give their ID to see up to 10 changes here  |
+| `/setprefix <prefix>`                            | Change the prefix; requires a configured owner                   |
 
 In private chats, use **Older** and **Newer** below a wallpaper to browse the last eight days in place. Your market and resolution stay selected. For example, `/wallpaper jp 1080` opens Japan’s daily image at 1920×1080. Bing metadata is cached for five minutes per market and day.
 
@@ -36,28 +37,42 @@ bot before the command. Standard inline queries and guest messages are supported
 inline mode must be enabled through BotFather. Group greetings say “Welcome,
 {name}.” and can be disabled.
 
-## Group name alerts
+## Alert module
 
-Name detection starts **off in each group**. For ordinary group messages, make
-the bot an admin or disable privacy mode in BotFather. For membership updates,
-Telegram requires both admin status and `chat_member` in `allowed_updates`.
-tgcloud derives the webhook subscription from the deployed handlers. After a
-full deploy, check `npx tgcloud webhook` for `message`, `edited_message` and
-`chat_member`.
+Name and username history is **always recorded in every group** for profiles the
+bot observes. Notifications start **off in each group**. Group admins can use
+`/alert names on` or `/alert names off` to control notifications;
+`/namedetector on|off` remains an alias. Use `/help alert` for all Alert commands.
 
-Telegram sends no dedicated name-change event. After `/namedetector on`, the bot
-silently saves each member’s first observed profile. Later messages, edits,
-joins and membership updates can reveal a change. One alert shows all changed
-fields with the member’s mention and ID. Bots and anonymous senders are ignored.
+For ordinary group messages, make the bot an admin or disable privacy mode in
+BotFather. For membership updates, Telegram requires both admin status and
+`chat_member` in `allowed_updates`. tgcloud derives the webhook subscription from
+the deployed handlers. After a full deploy, check `npx tgcloud webhook` for
+`message`, `edited_message` and `chat_member`.
 
-KV stores the current profile and up to 10 changes per group and user ID.
+Telegram sends no dedicated name-change event. The first observed profile is a
+silent baseline. Later messages, edits, joins and membership updates can reveal
+changes. Bots and anonymous senders are ignored. When notifications are enabled,
+one alert shows all changed fields with the member’s mention and ID.
+
+KV stores the current profile and the latest 10 changes per group and user ID.
 Anyone in that group can use `/history` by reply or `/history 123456789`.
-Dates are UTC, newest first. Turning detection off stops tracking and keeps
-past history. Turning it back on establishes fresh profiles silently.
+Dates are UTC, newest first. History continues while notifications are off and
+survives failed notification delivery. Enabling notifications does not replay
+past changes or reset profiles. Existing history and group preferences are kept.
 
 ## Development
 
 Edit bot modules under `src/`. `npm run build` compiles strict TypeScript and stages the JavaScript modules in `tgcloud/`. This folder is generated; run the build before direct CLI commands. `npm test` and `npm run deploy` build automatically.
+
+## Landing page
+
+The public landing page lives in `landing/` and links to `@deltaxapp`. It uses
+plain HTML and CSS with no browser dependencies. Edit those files for content
+or styling changes. `npm run build:landing` copies the site to `landing-dist/`;
+the full build includes this step. `tgcloud.jsonc` serves that directory as
+the static site on the next `npm run deploy`. The CLI prints the live URL.
+For a local preview, run `python3 -m http.server 8080 --directory landing`.
 
 ## Setup and deployment
 

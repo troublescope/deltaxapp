@@ -6,7 +6,7 @@ import message from '../tgcloud/handlers/message.js';
 import edited from '../tgcloud/handlers/edited_message.js';
 import membership from '../tgcloud/handlers/chat_member.js';
 import processMessage from '../tgcloud/tasks/process_message.js';
-import { changedFields } from '../tgcloud/lib/modules/name_detector.js';
+import { changedFields } from '../tgcloud/lib/modules/alert.js';
 
 const chat = { id: -1001, type: 'supergroup' };
 const other = { id: -2002, type: 'group' };
@@ -17,8 +17,8 @@ const sent = () => calls.filter((call) => call.method === 'sendMessage').map((ca
 const command = (text, extra = {}) => message({ chat, from: admin, text, ...extra });
 const send = (from, extra = {}) => message({ chat, from, ...extra });
 async function enable(group = chat) {
-  await command('/namedetector on', { chat: group });
-  assert.equal(sent().at(-1).text, 'Name detection is on.');
+  await command('/alert names on', { chat: group });
+  assert.equal(sent().at(-1).text, 'Name alerts are on. History is always recorded.');
   calls.length = 0;
 }
 
@@ -48,7 +48,7 @@ test('compares fields separately, including case changes, additions and removals
   ]);
 });
 
-test('default off, group admin only, with no writes for unchanged observations', async (t) => {
+test('notifications default off, group admin only, with no writes for unchanged observations', async (t) => {
   await send(alice);
   await command('/namedetector on', { from: alice });
   assert.match(sent().at(-1).text, /Only group admins/);
@@ -60,9 +60,9 @@ test('default off, group admin only, with no writes for unchanged observations',
   await enable();
   const cas = t.mock.method(kv, 'compareAndSwap');
   const set = t.mock.method(kv, 'set');
-  await send(alice);
-  await send(alice, { text: 'hello' });
-  await edited({ chat, from: alice, text: '/namedetector off' });
+  await send(bob);
+  await send(bob, { text: 'hello' });
+  await edited({ chat, from: bob, text: '/namedetector off' });
   await send(bob, { chat: other });
   assert.equal(cas.mock.callCount(), 1);
   assert.equal(set.mock.callCount(), 0);
@@ -113,13 +113,13 @@ test('joins work without greetings, and chat_member observes the subject, not th
   assert.match(sent().at(-1).text, /Bob<\/code> → <code>Alice/);
 });
 
-test('simultaneous updates reserve one send and only commit after success', async () => {
+test('simultaneous duplicate updates send once and persist history before delivery', async () => {
   await enable();
   await send(alice);
   const started = Promise.withResolvers();
   const finish = Promise.withResolvers();
   globalThis.testApi = (method, params) => {
-    if (method === 'sendMessage' && params.text.includes('→')) {
+    if (method === 'sendMessage' && params.text.includes('→') && !params.text.includes('\n\n')) {
       started.resolve();
       return finish.promise;
     }
@@ -128,16 +128,16 @@ test('simultaneous updates reserve one send and only commit after success', asyn
   await started.promise;
   await send(bob);
   await command('/history ' + alice.id);
-  assert.match(sent().at(-1).text, /No name changes/);
+  assert.match(sent().at(-1).text, /Alice<\/code> → <code>Bob/);
   finish.resolve();
   await batch;
   await send(bob);
-  assert.equal(sent().filter((m) => m.text.includes('→')).length, 1);
+  assert.equal(sent().filter((m) => m.text.includes('→') && !m.text.includes('\n\n')).length, 1);
   await command('/history', { reply_to_message: { from: alice } });
   assert.equal(sent().at(-1).text.match(/→/g).length, 1);
 });
 
-test('a rejected send keeps the previous profile available for retry', async (t) => {
+test('a rejected notification still records changes and does not resend duplicates', async (t) => {
   t.mock.method(console, 'warn', () => {});
   await enable();
   await send(alice);
@@ -148,6 +148,8 @@ test('a rejected send keeps the previous profile available for retry', async (t)
   delete globalThis.testApi;
   calls.length = 0;
   await send(bob);
+  assert.deepEqual(sent(), []);
+  await command('/history ' + alice.id);
   assert.match(sent()[0].text, /Alice<\/code> → <code>Bob/);
 });
 
@@ -173,19 +175,20 @@ test('history by reply or numeric ID is newest first, bounded and group-local', 
   }
 });
 
-test('creators can turn detection off and re-enable it without reporting changes made while off', async () => {
+test('creators control notifications while history continues across off and on', async () => {
   globalThis.testApi = (method) => (method === 'getChatMember' ? { status: 'creator' } : undefined);
   await enable();
   await send(alice);
   await send(bob);
   await command('/namedetector off');
   await send(alice);
-  assert.match(sent().at(-1).text, /is off/);
+  assert.match(sent().at(-1).text, /are off/);
   await enable();
   await send(alice);
   assert.deepEqual(sent(), []);
   await command('/history ' + alice.id);
-  assert.match(sent().at(-1).text, /Alice<\/code> → <code>Bob/);
+  assert.match(sent().at(-1).text, /Bob<\/code> → <code>Alice/);
+  assert.equal(sent().at(-1).text.match(/→/g).length, 2);
 });
 
 test('repeating on preserves the baseline and repeating off does not write', async (t) => {
@@ -200,6 +203,45 @@ test('repeating on preserves the baseline and repeating off does not write', asy
   await command('/namedetector off');
   const count = cas.mock.callCount();
   await command('/namedetector off');
-  await send(alice);
   assert.equal(cas.mock.callCount(), count);
+  calls.length = 0;
+  await send(alice);
+  assert.equal(cas.mock.callCount(), count + 1);
+  assert.deepEqual(sent(), []);
+});
+
+test('unconfigured and disabled groups record all observed name and username changes silently', async () => {
+  await send(alice);
+  await send({ ...alice, username: 'alice1' });
+  await edited({ chat, from: { ...bob, username: 'alice2' } });
+  await membership({ chat, new_chat_member: { user: bob } });
+  assert.deepEqual(sent(), []);
+  await command('/history ' + alice.id);
+  assert.equal(sent().at(-1).text.match(/→/g).length, 4);
+  assert.match(sent().at(-1).text, /@alice2<\/code> → none/);
+  await command('/alert names off');
+  calls.length = 0;
+  await send(alice);
+  assert.deepEqual(sent(), []);
+  await command('/history ' + alice.id);
+  assert.equal(sent().at(-1).text.match(/→/g).length, 5);
+});
+
+test('Alert help lists notification controls and history together', async () => {
+  await command('/help alert');
+  assert.match(sent().at(-1).text, /<b>Alert<\/b>/);
+  assert.match(sent().at(-1).text, /alert names on/);
+  assert.match(sent().at(-1).text, /history/);
+});
+
+test('legacy profiles and enabled settings keep history and detect the next change', async () => {
+  await kv.set('settings:namedetector:' + chat.id, 'old-session');
+  await kv.set('namedetector:' + chat.id + ':' + alice.id, {
+    session: 'other-session',
+    current: { first_name: 'Alice', last_name: '', username: '' },
+    history: [],
+    pendingUntil: Date.now() + 60000,
+  });
+  await send(bob);
+  assert.match(sent()[0].text, /Alice<\/code> → <code>Bob/);
 });

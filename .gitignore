@@ -1,6 +1,7 @@
 node_modules/
 .tgcloud/
 dist/
+landing-dist/
 .env
 .env.*
 *.log

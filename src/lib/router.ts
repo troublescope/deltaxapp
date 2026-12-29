@@ -7,7 +7,7 @@ import { escapeHtml } from './html.js';
 import { statusLine } from './utils/telegram.js';
 import { findSupportedUrl } from './utils/extractors/index.js';
 import { DumpModule } from './modules/dump.js';
-import { observeMessage } from './modules/name_detector.js';
+import { observeMessage } from './modules/alert.js';
 import { startText } from './modules/start.js';
 
 import type {

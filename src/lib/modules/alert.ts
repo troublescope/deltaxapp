@@ -6,13 +6,12 @@ import { telegram } from '../core/telegram.js';
 import { code, html } from '../html.js';
 import type { BotContext, Incoming } from '../router.js';
 import { logger } from '../utils/logger.js';
-import { randomAlphaNumeric } from '../utils/misc.js';
 import { getUserMention } from '../utils/telegram.js';
 
 const fields = ['first_name', 'last_name', 'username'] as const;
 type Profile = Record<(typeof fields)[number], string>;
 type Change = { before: Profile; after: Profile; at: number };
-type Member = { session: string; current: Profile; history: Change[]; pendingUntil?: number };
+type Member = { current: Profile; history: Change[] };
 const historyLimit = 10;
 const settingKey = (chatId: number) => `settings:namedetector:${chatId}`;
 const memberKey = (chatId: number, id: number) => `namedetector:${chatId}:${id}`;
@@ -28,9 +27,7 @@ function isProfile(value: unknown): value is Profile {
 function isMember(value: unknown): value is Member {
   return (
     isRecord(value) &&
-    typeof value.session === 'string' &&
     isProfile(value.current) &&
-    (value.pendingUntil === undefined || typeof value.pendingUntil === 'number') &&
     Array.isArray(value.history) &&
     value.history.every(
       (change: unknown) =>
@@ -62,53 +59,27 @@ function heading(id: number, profile: Profile) {
   return `${getUserMention({ id, ...profile })} · ${code(id)}`;
 }
 
-async function observe(
-  chatId: number,
-  id: number,
-  current: Profile,
-  session: string,
-  threadId?: number,
-) {
+async function observe(chatId: number, id: number, current: Profile, threadId?: number) {
   const key = memberKey(chatId, id);
-  let stored = await kv.get(key);
+  let stored = await kv.get(key, { consistent: true });
   for (let attempt = 0; attempt < 5; attempt++) {
     if (stored !== null && !isMember(stored)) throw new Error('Invalid member record');
-    const now = Date.now();
-    if (stored?.pendingUntil && stored.pendingUntil > now) return;
-    if (stored?.session === session && !changedFields(stored.current, current).length) return;
-    // Ordinary KV reads can lag. Confirm tracking is still enabled before any write.
-    if ((await kv.get(settingKey(chatId), { consistent: true })) !== session) return;
-    if (stored?.session !== session) {
-      const result = await kv.compareAndSwap(key, stored, {
-        session,
-        current,
-        history: stored?.history ?? [],
-      });
-      if (result.ok) return;
-      stored = result.value;
-      continue;
-    }
-
-    // Reserve delivery without advancing the profile. The lease expires if the isolate stops.
-    const claim = { ...stored, pendingUntil: now + 60_000 };
-    const result = await kv.compareAndSwap(key, stored, claim);
+    if (stored && !changedFields(stored.current, current).length) return;
+    const change = stored ? { before: stored.current, after: current, at: Date.now() } : null;
+    const history = change ? [change, ...stored!.history].slice(0, historyLimit) : [];
+    // Persist history independently of alert settings and Telegram delivery.
+    const result = await kv.compareAndSwap(key, stored, { current, history });
     if (!result.ok) {
       stored = result.value;
       continue;
     }
-    const change = { before: stored.current, after: current, at: now };
-    try {
-      await telegram.sendMessage(chatId, `${heading(id, current)}\n${describe(change)}`, {
-        parse_mode: 'HTML',
-        ...(threadId ? { message_thread_id: threadId } : {}),
-      });
-    } catch (error) {
-      await kv.compareAndSwap(key, claim, stored);
-      throw error;
-    }
-    const history = [change, ...stored.history].slice(0, historyLimit);
-    if (!(await kv.compareAndSwap(key, claim, { session, current, history })).ok)
-      throw new Error('Name notification lease expired');
+    if (!change) return;
+    // Preserve existing group preferences; a string means name alerts are enabled.
+    if (typeof (await kv.get(settingKey(chatId), { consistent: true })) !== 'string') return;
+    await telegram.sendMessage(chatId, heading(id, current) + '\n' + describe(change), {
+      parse_mode: 'HTML',
+      ...(threadId ? { message_thread_id: threadId } : {}),
+    });
     return;
   }
   throw new Error('Concurrent name updates');
@@ -126,12 +97,8 @@ export async function observeMembers(
     members.set(id, { first_name, last_name: last_name ?? '', username: username ?? '' });
   }
   if (!members.size) return;
-  const session = await kv.get(settingKey(chat.id)).catch((err) => {
-    logger.warn({ err }, 'Could not read name detector setting');
-  });
-  if (typeof session !== 'string') return;
   for (const [id, profile] of members) {
-    await observe(chat.id, id, profile, session, threadId).catch((err) => {
+    await observe(chat.id, id, profile, threadId).catch((err) => {
       logger.warn({ err }, 'Could not process member name');
     });
   }
@@ -158,24 +125,24 @@ async function configure(ctx: BotContext) {
     await ctx.respond('Only group admins can change this setting.');
     return;
   }
-  const mode = ctx.input.toLowerCase();
+  const mode = ctx.input.toLowerCase().replace(/^names\s+/, '');
   if (mode !== 'on' && mode !== 'off') {
-    await ctx.respond(html`Use ${code(ctx.prefix + 'namedetector on|off')}.`);
+    await ctx.respond(html`Use ${code(ctx.prefix + 'alert names on|off')}.`);
     return;
   }
-  // A fresh session silently establishes new baselines after a period with tracking off.
+  // This setting controls notifications only; observation always records history.
   const key = settingKey(ctx.chat.id);
   const current = await kv.get(key, { consistent: true });
   const enabled = mode === 'on';
   if (enabled !== (typeof current === 'string')) {
-    const next = enabled ? randomAlphaNumeric(16) : false;
+    const next = enabled ? 'enabled' : false;
     const result = await kv.compareAndSwap(key, current, next);
     if (!result.ok && enabled !== (typeof result.value === 'string')) {
       await ctx.respond('Another admin changed the setting. Please try again.');
       return;
     }
   }
-  await ctx.respond(`Name detection is ${mode}.`);
+  await ctx.respond('Name alerts are ' + mode + '. History is always recorded.');
 }
 
 function historyTarget({ input, replyMsg }: BotContext) {
@@ -209,12 +176,16 @@ async function history(ctx: BotContext) {
   await ctx.respond(text);
 }
 
-export class NameDetectorModule extends BaseModule {
-  id = 'namedetector';
-  name = 'Name detector';
-  description = 'Group alerts for name and username changes. Off by default.';
+export class AlertModule extends BaseModule {
+  id = 'alert';
+  name = 'Alert';
+  description = 'Group alerts with optional name notifications and always-on name history.';
 
   setup() {
+    this.command('alert', configure, {
+      description: 'Turn name notifications on or off as a group admin; history stays on',
+      usage: 'names on|off',
+    });
     this.command('namedetector', configure, {
       description: 'Turn alerts on or off as a group admin',
       usage: 'on|off',

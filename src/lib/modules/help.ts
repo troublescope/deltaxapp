@@ -46,6 +46,7 @@ export function renderHelpMainMenu(modules: MenuItem[], page = 1, prefix = '/', 
   };
 }
 const examples: Record<string, string> = {
+  alert: 'alert names on',
   downloader: 'dl https://www.instagram.com/p/POST_ID/',
   dump: 'dump boot vendor_boot https://example.com/ota.zip',
   ping: 'ping',
