@@ -172,9 +172,21 @@ async function history(ctx: BotContext) {
           }
         : {},
     );
+  // Reply metadata can contain an old profile. Fetch the current user instead.
+  try {
+    const member = await api.getChatMember({ chat_id: ctx.chat.id, user_id: id });
+    if (member.user) await observeMembers(ctx.chat, [member.user], ctx.msg?.message_thread_id);
+  } catch (err) {
+    // Keep saved history available when Telegram cannot return the member.
+    logger.warn({ err }, 'Could not refresh member profile for history');
+  }
   const member = await kv.get(memberKey(ctx.chat.id, id), { consistent: true });
   if (!isMember(member) || !member.history.length) {
-    await respond('No name changes recorded for this member in this group.');
+    await respond(
+      (isMember(member) ? heading(id, member.current) + '\n\n' : '') +
+        'No name changes recorded for this member in this group.\n' +
+        'The first observed profile is the baseline. Only later observed changes can be recorded.',
+    );
     return;
   }
   let text = heading(id, member.current);

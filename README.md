@@ -57,6 +57,9 @@ one alert shows all changed fields with the member’s mention and ID.
 
 KV stores the current profile and the latest 10 changes per group and user ID.
 Anyone in that group can use `/history` by reply or `/history 123456789`.
+History lookups also request the current profile from Telegram and record any
+new change. If Telegram refuses that lookup, saved history remains available.
+The first profile is a baseline; names from before tracking cannot be recovered.
 Dates are UTC, newest first. History continues while notifications are off and
 survives failed notification delivery. Enabling notifications does not replay
 past changes or reset profiles. Existing history and group preferences are kept.
