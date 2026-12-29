@@ -161,9 +161,20 @@ async function history(ctx: BotContext) {
     await ctx.respond(html`Reply to a member or use ${code(ctx.prefix + 'history <user_id>')}.`);
     return;
   }
+  // Keep reply-based lookups attached to the selected member's message.
+  const replyId = !ctx.input ? ctx.replyMsg?.message_id : undefined;
+  const respond = (text: string) =>
+    ctx.respond(
+      text,
+      replyId
+        ? {
+            reply_parameters: { message_id: replyId, allow_sending_without_reply: true },
+          }
+        : {},
+    );
   const member = await kv.get(memberKey(ctx.chat.id, id), { consistent: true });
   if (!isMember(member) || !member.history.length) {
-    await ctx.respond('No name changes recorded for this member in this group.');
+    await respond('No name changes recorded for this member in this group.');
     return;
   }
   let text = heading(id, member.current);
@@ -173,7 +184,7 @@ async function history(ctx: BotContext) {
     if (text.length + entry.length > 4096) break;
     text += entry;
   }
-  await ctx.respond(text);
+  await respond(text);
 }
 
 export class AlertModule extends BaseModule {

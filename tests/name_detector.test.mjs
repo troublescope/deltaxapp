@@ -245,3 +245,40 @@ test('legacy profiles and enabled settings keep history and detect the next chan
   await send(bob);
   assert.match(sent()[0].text, /Alice<\/code> → <code>Bob/);
 });
+
+test('reply history targets the member and replies to their message in the same topic', async () => {
+  await send(alice);
+  await send(bob);
+  calls.length = 0;
+  const reply = { message_id: 42, chat, from: bob, text: 'hello' };
+  for (const text of ['/history', '/history@deltatestbot']) {
+    const count = sent().length;
+    await command(text, { message_id: 99, message_thread_id: 12, reply_to_message: reply });
+    assert.equal(sent().length, count + 1);
+    const result = sent().at(-1);
+    assert.match(result.text, /1234567890123/);
+    assert.match(result.text, /Alice<\/code> → <code>Bob/);
+    assert.deepEqual(result.reply_parameters, {
+      message_id: 42,
+      allow_sending_without_reply: true,
+    });
+    assert.equal(result.message_thread_id, 12);
+  }
+});
+
+test('reply history gives an attached empty response and rejects bot or anonymous subjects', async () => {
+  await command('/history', {
+    message_id: 99,
+    reply_to_message: { message_id: 42, from: alice },
+  });
+  assert.match(sent().at(-1).text, /No name changes/);
+  assert.equal(sent().at(-1).reply_parameters.message_id, 42);
+  for (const from of [{ ...alice, is_bot: true }, undefined]) {
+    await command('/history', { reply_to_message: { message_id: 42, from } });
+    assert.match(sent().at(-1).text, /Reply to a member/);
+  }
+  await command('/history', {
+    reply_to_message: { message_id: 42, from: alice, sender_chat: chat },
+  });
+  assert.match(sent().at(-1).text, /Reply to a member/);
+});

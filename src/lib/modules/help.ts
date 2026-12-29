@@ -68,6 +68,12 @@ export function renderModuleHelp(mod: ModuleInfo, prefix = '/', page = 1, isGues
   text += [...groups]
     .map(([description, commands]) => `${commands.join(', ')}\n${escapeHtml(description)}`)
     .join('\n\n');
+  if (mod.id === 'alert')
+    text +=
+      '\n\nReply to a member’s message with ' +
+      '<code>' +
+      escapeHtml(prefix + 'history') +
+      '</code> to see their name history.';
   if (mod.id === 'wallpaper')
     text += '\n\nIn private chats, use Older and Newer to browse the last eight days.';
   if (examples[mod.id])
